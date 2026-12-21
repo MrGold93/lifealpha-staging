@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Time Ledger · See where your time goes</title>
+<meta name="description" content="Log your day in 30-minute slots and see where your time really goes. Private by design: only you can see your data.">
+<style>
+:root{--ink:#172820;--muted:#56675e;--paper:#f5f6f0;--card:#fff;--line:#dce4da;--green:#24664e;--deep:#12271f;--mint:#cce7b3}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+a{color:inherit}h1,h2,h3,p{margin:0}button,input{font:inherit}
+.wrap{width:min(100% - 40px,1120px);margin-inline:auto}
+header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--paper) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;height:64px}
+.brand{display:flex;align-items:center;gap:10px;font:22px Georgia,serif;letter-spacing:-.03em;text-decoration:none}
+.mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--mint);color:#183626}.mark svg{width:20px}
+.nav{display:flex;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:8px 16px;border-radius:10px;border:1px solid #ccd8ce;background:#fff;color:var(--ink);font-weight:600;text-decoration:none;cursor:pointer}
+.btn:hover{background:#eef5ee}.btn.primary{background:#215c46;border-color:#215c46;color:#fff}.btn.primary:hover{background:#164332}
+.btn.ghost{background:transparent;border-color:transparent}.btn.ghost:hover{background:#e9efe6}.btn:disabled{opacity:.5;cursor:default}
+.btn:focus-visible,input:focus-visible{outline:3px solid #218d65;outline-offset:2px}
+.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center;padding:72px 0 56px}
+.eyebrow{display:inline-block;padding:5px 11px;border-radius:20px;background:#e6efdc;color:#2f5a3f;font-size:12px;font-weight:650;margin-bottom:18px}
+.hero h1{font:400 clamp(40px,6vw,68px)/1.02 Georgia,serif;letter-spacing:-.055em}
+.hero p.lead{margin-top:18px;max-width:46ch;color:var(--muted);font-size:18px}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.grid-card{background:var(--deep);border-radius:22px;padding:22px;box-shadow:0 30px 70px #12271f33;color:#d4e3d8}
+.grid-card .top{display:flex;justify-content:space-between;font-size:12px;margin-bottom:14px;opacity:.85}
+.days{display:grid;gap:5px}.day{display:grid;grid-template-columns:34px 1fr;gap:8px;align-items:center;font-size:11px}
+.slots{display:block;width:100%;height:16px}.axis{display:grid;grid-template-columns:34px 1fr;gap:8px;font-size:10px;opacity:.7;margin-top:3px}.axis div{display:flex;justify-content:space-between}.axis span{width:0;display:flex;justify-content:center;white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:14px;font-size:11px}.legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:var(--c)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px}.stats div{background:#1d3a2e;border-radius:10px;padding:10px}.stats strong{display:block;font-size:20px;color:#fff}.stats span{font-size:11px;opacity:.8}
+section{padding:56px 0}section h2{font:400 clamp(28px,3.6vw,40px)/1.1 Georgia,serif;letter-spacing:-.04em}
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:28px}
+.feature{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}.feature h3{font-size:16px;margin:12px 0 6px}.feature p{color:var(--muted);font-size:14px}
+.icon{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:#e6efdc;color:#24664e}.icon svg{width:21px}
+.auth-section{display:grid;grid-template-columns:1fr minmax(320px,420px);gap:48px;align-items:start}
+.auth-section .intro p{color:var(--muted);margin-top:12px;max-width:42ch}
+.auth-section ul{margin:18px 0 0;padding:0;list-style:none;display:grid;gap:9px;color:var(--muted)}.auth-section li::before{content:"✓";color:#24664e;font-weight:700;margin-right:9px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:26px;box-shadow:0 2px 3px #1e3e2207}
+.tabs{display:grid;grid-template-columns:1fr 1fr;padding:4px;background:#eef2eb;border-radius:12px;margin-bottom:18px}
+.tabs button{border:0;background:transparent;border-radius:9px;padding:8px;font-weight:650;color:#45574a;cursor:pointer}.tabs button[aria-selected=true]{background:#fff;color:#173326;box-shadow:0 1px 3px #20392922}
+.google{width:100%}.google svg{width:18px;height:18px}
+.or{display:flex;align-items:center;gap:10px;margin:16px 0;color:var(--muted);font-size:12px}.or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+form{display:grid;gap:12px}label{display:grid;gap:5px;font-size:13px;font-weight:650}
+input{width:100%;border:1px solid #cbdaca;border-radius:10px;padding:10px 12px;background:#fff;color:var(--ink)}
+.msg{min-height:20px;font-size:13px;color:#984424}.msg.ok{color:var(--green)}
+.linkish{border:0;background:none;padding:0;color:var(--green);text-decoration:underline;cursor:pointer;font-size:13px;justify-self:start}
+.signed-in{display:grid;gap:14px;text-align:center}.avatar{display:grid;place-items:center;width:58px;height:58px;margin:0 auto;border-radius:50%;background:var(--mint);color:#183626;font:600 26px Georgia,serif;background-size:cover}
+.notice{display:none;margin:0 0 16px;padding:12px 14px;border-radius:12px;background:#fff6dc;border:1px solid #ecd9a0;color:#5b4810;font-size:13px}
+body.not-configured .notice{display:block}
+footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--muted);font-size:13px}footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+[hidden]{display:none!important}
+@media(max-width:900px){.hero,.auth-section{grid-template-columns:1fr}.features{grid-template-columns:1fr}.hero{padding-top:40px}}
+@media(max-width:520px){.nav .hide-sm{display:none}.stats strong{font-size:16px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="./"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 17h16M6 13l4-5 4 3 4-5"/></svg></span>Time Ledger</a>
+    <nav class="nav" id="navOut">
+      <a class="btn ghost hide-sm" href="#features">How it works</a>
+      <a class="btn ghost" href="#account" data-tab="signin">Sign in</a>
+      <a class="btn primary" href="#account" data-tab="signup">Create account</a>
+    </nav>
+    <nav class="nav" id="navIn" hidden>
+      <a class="btn ghost hide-sm" href="admin.html" id="navAdmin" hidden>Admin</a>
+      <button class="btn ghost" type="button" id="navLogout">Log out</button>
+      <a class="btn primary" href="app.html">Open my ledger</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <div>
+      <span class="eyebrow">Private time tracking</span>
+      <h1>See where your time really goes.</h1>
+      <p class="lead">Log your day in 30-minute slots. Time Ledger turns them into clear charts, ratings and patterns, so you can spend more hours on what matters.</p>
+      <div class="cta" id="ctaOut">
+        <a class="btn primary" href="#account" data-tab="signup">Create your free account</a>
+        <a class="btn" href="#account" data-tab="signin">Sign in</a>
+      </div>
+      <div class="cta" id="ctaIn" hidden><a class="btn primary" href="app.html">Open my ledger</a></div>
+    </div>
+    <div class="grid-card" aria-hidden="true">
+      <div class="top"><span>This week</span><span>48 slots a day</span></div>
+      <div class="days" id="demoDays"></div>
+      <div class="axis"><span></span><div><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div></div>
+      <div class="legend"><span style="--c:#3f7fd6">Sleep</span><span style="--c:#2fa36b">Productive</span><span style="--c:#1d9aa0">Leisure</span><span style="--c:#c98a2b">Other</span></div>
+      <div class="stats"><div><strong>7.4 h</strong><span>Sleep a day</span></div><div><strong>5.1 h</strong><span>Productive</span></div><div><strong>72%</strong><span>Day rating</span></div></div>
+    </div>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <h2>Simple to log. Honest to read.</h2>
+      <div class="features">
+        <div class="feature"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-9 2v7m-3.5-3.5h7"/></svg></span><h3>Log in half hours</h3><p>Fill each day in 30-minute slots, or import from Excel and Google Sheets.</p></div>
+        <div class="feature"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4v16h16M7 15l4-5 4 2 5-7"/></svg></span><h3>See the patterns</h3><p>Compare periods, rate your days, and spot which weekdays and habits work for you.</p></div>
+        <div class="feature"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg></span><h3>Private by design</h3><p>Your data belongs to your account. Nobody else can open it, including admins.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="account">
+    <div class="wrap auth-section">
+      <div class="intro">
+        <h2>Your ledger, your account.</h2>
+        <p>Create an account with Google or with your email. Your ledger opens on any device you sign in from.</p>
+        <ul><li>Only you can see your data</li><li>Changes save automatically</li><li>Download a backup any time</li></ul>
+      </div>
+      <div class="card">
+        <p class="notice" id="setupNotice">Sign-in is being set up and isn't available yet. Existing ledger owner: <a href="locked.html">open your locked ledger</a>.</p>
+        <div id="authBox">
+          <div class="tabs" role="tablist">
+            <button type="button" role="tab" id="tabSignin" aria-selected="true">Sign in</button>
+            <button type="button" role="tab" id="tabSignup" aria-selected="false">Create account</button>
+          </div>
+          <button class="btn google" type="button" id="googleBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.6 12.2c0-.8-.1-1.5-.2-2.2H12v4.2h6c-.3 1.4-1 2.5-2.2 3.3v2.7h3.5c2.1-1.9 3.3-4.7 3.3-8z"/><path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.5-2.7c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.6H2.1v2.8C3.9 20.5 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.7 14.1c-.2-.7-.4-1.4-.4-2.1s.1-1.4.4-2.1V7.1H2.1C1.4 8.6 1 10.2 1 12s.4 3.4 1.1 4.9l3.6-2.8z"/><path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.1-3.1C17.5 2.1 15 1 12 1 7.7 1 3.9 3.5 2.1 7.1l3.6 2.8C6.6 7.4 9.1 5.4 12 5.4z"/></svg><span id="googleLabel">Continue with Google</span></button>
+          <div class="or">or with email</div>
+          <form id="authForm" novalidate>
+            <label id="nameRow" hidden>Name<input id="nameInput" autocomplete="name"></label>
+            <label>Email<input id="emailInput" type="email" autocomplete="email" required></label>
+            <label>Password<input id="passwordInput" type="password" autocomplete="current-password" required></label>
+            <button class="btn primary" type="submit" id="submitBtn">Sign in</button>
+            <button class="linkish" type="button" id="forgotBtn">Forgot password?</button>
+            <p class="msg" id="authMsg" role="status"></p>
+          </form>
+        </div>
+        <div class="signed-in" id="signedIn" hidden>
+          <span class="avatar" id="meAvatar"></span>
+          <div><strong id="meName"></strong><p class="small" id="meEmail" style="color:var(--muted);font-size:13px"></p></div>
+          <a class="btn primary" href="app.html">Open my ledger</a>
+          <button class="btn" type="button" id="logoutBtn">Log out</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer><div class="wrap"><span>© 2026 Time Ledger</span><span>Your data is yours. Admins can see who has an account, never what's in it.</span></div></footer>
+
+<script>
+// Decorative week of made-up slots for the hero card.
+(function(){
+  const colours=['#3f7fd6','#2fa36b','#1d9aa0','#c98a2b'],days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],root=document.getElementById('demoDays');
+  let seed=7;const rnd=()=>(seed=(seed*9301+49297)%233280)/233280;
+  for(const [d,name] of days.entries()){
+    const row=document.createElement('div');row.className='day';
+    const label=document.createElement('span');label.textContent=name;
+    // One SVG per day: 48 equal slots on an exact 0-48 grid, so every slot has the same width at any size.
+    const NS='http://www.w3.org/2000/svg',slots=document.createElementNS(NS,'svg');
+    slots.setAttribute('class','slots');slots.setAttribute('viewBox','0 0 48 1');slots.setAttribute('preserveAspectRatio','none');
+    for(let i=0;i<48;i++){
+      const kind=i<14||i>45?0:(d>4?(rnd()<.55?2:rnd()<.5?1:3):(i>17&&i<36?(rnd()<.8?1:3):(rnd()<.5?2:3)));
+      const r=document.createElementNS(NS,'rect');
+      r.setAttribute('x',i+0.08);r.setAttribute('y',0);r.setAttribute('width',0.84);r.setAttribute('height',1);r.setAttribute('fill',colours[kind]);
+      slots.append(r);
+    }
+    row.append(label,slots);root.append(row);
+  }
+})();
+</script>
+<script type="module">
+import { backend, errorText, isAdminEmail } from './backend.js';
+const $ = id => document.getElementById(id);
+let mode = 'signin';
+function setMode(next) {
+  mode = next;
+  const up = mode === 'signup';
+  $('tabSignin').setAttribute('aria-selected', String(!up)); $('tabSignup').setAttribute('aria-selected', String(up));
+  $('nameRow').hidden = !up; $('forgotBtn').hidden = up;
+  $('submitBtn').textContent = up ? 'Create account' : 'Sign in';
+  $('passwordInput').autocomplete = up ? 'new-password' : 'current-password';
+  $('googleLabel').textContent = up ? 'Sign up with Google' : 'Continue with Google';
+  say('');
+}
+function say(text, ok = false) { $('authMsg').textContent = text; $('authMsg').className = 'msg' + (ok ? ' ok' : ''); }
+$('tabSignin').onclick = () => setMode('signin');
+$('tabSignup').onclick = () => setMode('signup');
+for (const link of document.querySelectorAll('[data-tab]')) link.addEventListener('click', () => setMode(link.dataset.tab));
+
+const be = await backend();
+const next = new URLSearchParams(location.search).get('next') === 'admin' ? 'admin.html' : 'app.html';
+if (!be.configured) {
+  document.body.classList.add('not-configured');
+  for (const el of document.querySelectorAll('#authBox button, #authBox input')) el.disabled = true;
+} else {
+  function show(user) {
+    const signedIn = Boolean(user);
+    $('navOut').hidden = signedIn; $('navIn').hidden = !signedIn;
+    $('ctaOut').hidden = signedIn; $('ctaIn').hidden = !signedIn;
+    $('authBox').hidden = signedIn; $('signedIn').hidden = !signedIn;
+    $('navAdmin').hidden = !(user && isAdminEmail(user.email) && user.verified);
+    if (user) {
+      $('meName').textContent = user.name || user.email.split('@')[0];
+      $('meEmail').textContent = user.email;
+      $('meAvatar').textContent = user.photo ? '' : (user.name || user.email)[0].toUpperCase();
+      $('meAvatar').style.backgroundImage = user.photo ? `url("${user.photo}")` : '';
+    }
+  }
+  show(await be.currentUser());
+  be.onUser(show);
+  const busy = on => { for (const el of document.querySelectorAll('#authBox button')) el.disabled = on; };
+  const done = () => location.assign(next);
+  $('googleBtn').onclick = async () => {
+    busy(true); say('');
+    try { await be.signInGoogle(); done(); } catch (e) { say(errorText(e)); } finally { busy(false); }
+  };
+  $('authForm').onsubmit = async event => {
+    event.preventDefault();
+    const email = $('emailInput').value.trim(), password = $('passwordInput').value, name = $('nameInput').value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return say('Enter a valid email address.');
+    if (mode === 'signup' && password.length < 8) return say('Use at least 8 characters for your password.');
+    if (!password) return say('Enter your password.');
+    busy(true); say(mode === 'signup' ? 'Creating your account…' : 'Signing in…', true);
+    try { mode === 'signup' ? await be.signUp(name, email, password) : await be.signIn(email, password); done(); }
+    catch (e) { say(errorText(e)); } finally { busy(false); }
+  };
+  $('forgotBtn').onclick = async () => {
+    const email = $('emailInput').value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return say('Type your email above first, then click Forgot password.');
+    try { await be.resetPassword(email); say('If an account uses this email, a reset link is on its way.', true); } catch (e) { say(errorText(e)); }
+  };
+  const logout = async () => { await be.signOut(); location.assign('./'); };
+  $('logoutBtn').onclick = logout; $('navLogout').onclick = logout;
+}
+if (location.hash === '#signup') setMode('signup');
+</script>
+</body>
+</html>
