@@ -314,6 +314,8 @@ async def test_ranks(browser):
     check("ranks: the badge is next to the character", rank in names and await p.is_visible("#pgProfile .pg-rank svg"), str(rank))
     await p.click("#pgProfile .pg-rank")
     check("ranks: a click shows all badges and marks the current one", await p.locator(".pg-ranks svg").count() == 24 and await p.get_attribute(".pg-ranks .current", "title") == rank)
+    status = await p.inner_text("#progressMessage")
+    check("ranks: the user is not told about the buffer", "14-day average" in status and "keep" not in status and "buffer" not in status, status)
     await p.click("#closeProgressDialog"); await p.click("#progressTabs [data-tab=year]"); await p.wait_for_timeout(200); await p.click("#pgProfile .pg-rank")
     status = await p.inner_text("#progressMessage p")
     check("ranks: Year in review names the quarter", re.match(r"Average rating of Q[1-4] 20\d\d", status) is not None, status)
@@ -334,6 +336,19 @@ async def test_ranks(browser):
     free = await p.evaluate("""(()=>{const box=n=>{const r=document.createRange();r.selectNodeContents(n);return r.getBoundingClientRect()},a=document.querySelector('#pgProfile .pg-rank').getBoundingClientRect();
       return [...document.querySelectorAll('#pgProfile :is(.pg-tag,h2,.pg-row b,.pg-row small)')].every(n=>{const b=box(n);return b.left>=a.right||b.right<=a.left||b.top>=a.bottom||b.bottom<=a.top})})()""")
     check("phone: the badge covers no text", free)
+    # The colour of the overall rating follows the limits from Admin while the Dashboard stays open.
+    admin = await p.context.new_page(); await admin.goto(BASE + "admin.html#requirements"); await admin.wait_for_timeout(1500)
+    card = "[document.querySelector('#pgOverall .pg-ovr strong').textContent,document.querySelector('#pgOverall').classList[1]]"
+    score = int((await p.evaluate(card))[0]); colours = []
+    async def limits(silver, gold):
+        await admin.fill("#overall-0", str(silver)); await admin.fill("#overall-1", str(gold)); await admin.click("#requirementsForm [type=submit]"); await admin.wait_for_timeout(500)
+    for silver, gold in ((score - 1, score), (score, score + 1), (score + 1, score + 2)):
+        await limits(silver, gold); colours.append((await p.evaluate(card))[1])
+    check("rating colours: gold, silver and bronze follow the limits from Admin", colours == ["gold", "silver", "bronze"], str((score, colours)))
+    await limits(score + 1, score)
+    check("rating colours: gold must start above silver", "above silver" in await admin.inner_text("#feedback"), await admin.inner_text("#feedback"))
+    await admin.reload(); await admin.wait_for_timeout(1200)
+    check("rating colours: come back after a reload", await admin.input_value("#overall-0") == str(score + 1)); await admin.close()
     check("no page errors (ranks)", not errors, "; ".join(errors))
 
 async def test_popup_for_rank(browser):
