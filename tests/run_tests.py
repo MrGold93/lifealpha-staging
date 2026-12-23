@@ -325,8 +325,15 @@ async def test_ranks(browser):
     check("admin ranks: counts the users of each rank", len(ladder) == 24 and [t.split("\n")[0] for t in ladder if "1 user" in t and "11 user" not in t] == [rank], str(ladder[:3]))
     check("admin ranks: shows the curve", await p.locator("#curve path").count() == 24)
     await p.fill("#curveMiddle", "140"); await p.evaluate("document.getElementById('ranksForm').requestSubmit()"); await p.wait_for_timeout(200)
-    check("admin ranks: refuses a curve that no one can top", "below 200%" in await p.inner_text("#curveFeedback"))
-    await p.fill("#curveMiddle", "20"); await p.fill("#curveSpread", "5"); await p.evaluate("document.getElementById('ranksForm').requestSubmit()"); await p.wait_for_timeout(300)
+    check("admin ranks: refuses a curve that no one can top", "between 0% and 200%" in await p.inner_text("#curveFeedback"))
+    skewed = await p.evaluate("""()=>{const L=lifeRanks,c={middle:80,spread:35,skew:40},s=L.starts(c),plain={middle:80,spread:35},days=v=>new Map(Array.from({length:40},(_,i)=>[1000+i,{logged:48,score:i<14?100:v}]));
+      return {ends:[s[1],s[12],s[23]].map(v=>+v.toFixed(6)),rising:s.every((v,i)=>!i||v>s[i-1]),same:JSON.stringify(L.starts(plain))===JSON.stringify(L.starts({...plain,skew:0})),height:[L.height(80,c),L.height(59,c)-L.height(129,c)],
+        held:[s[12]-1.5,s[12]-2].map(v=>L.measure(days(v),1039,c).rank),valid:[[80,35,40],[120,35,-40],[80,35,61],[130,40,0],[80,35,undefined]].map(([middle,spread,skew])=>L.validCurve({middle,spread,skew}))}}""")
+    check("ranks: skew stretches one side of the curve and shortens the other", skewed["ends"] == [38, 80, 178] and skewed["rising"] and skewed["same"] and skewed["height"][0] == 1 and abs(skewed["height"][1]) < 1e-9, str(skewed))
+    check("ranks: a skewed curve must fit the scale, and its buffer follows it", skewed["valid"] == [True, True, False, False, True] and skewed["held"] == [13, 12], str(skewed))
+    before = await p.get_attribute("#curve path >> nth=20", "d"); await p.fill("#curveMiddle", "80"); await p.fill("#curveSkew", "40"); await p.wait_for_timeout(150)
+    check("admin ranks: the picture follows the skew", await p.get_attribute("#curve path >> nth=20", "d") != before and "from 178" in await p.inner_text("#ladder") and not await p.inner_text("#curveFeedback"))
+    await p.fill("#curveSkew", "20"); await p.fill("#curveMiddle", "20"); await p.fill("#curveSpread", "5"); await p.evaluate("document.getElementById('ranksForm').requestSubmit()"); await p.wait_for_timeout(300)
     check("admin ranks: saved", "Saved for everyone" in await p.inner_text("#curveFeedback"))
     await p.set_viewport_size({"width": 390, "height": 844})
     wide = await p.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
@@ -565,6 +572,25 @@ async def test_resources(browser):
         for(const n of root.querySelectorAll('.resource-item'))if(n.querySelector('a').textContent==='Find on Amazon'&&n.querySelector('.small')&&!/^https:\\/\\/covers\\.openlibrary\\.org\\/b\\/id\\/\\d+-M\\.jpg$/.test(n.querySelector('.book-cover img')?.src??''))bad.push(n.querySelector('h3').textContent)}
       return bad}""", fields)
     check("resources: every book has a front cover", len(fields) == 13 and not plain, str(plain))
+    gaps = await p.evaluate("""keys=>{const L=window.resourceLibrary,bad=[],all=[...Object.entries(L.fields),['time',{...L.time,people:[],certs:[],courses:[],news:[]}]];
+      for(const [key,f] of all){if(key!=='time'&&(!keys.includes(key)||f.people.length<2||f.news.length<4||f.tools.length<2))bad.push(key);
+        for(const id of f.people)if(!L.people[id]?.source.startsWith('https://'))bad.push(id);
+        for(const i of [...f.certs,...f.courses,...f.tools,...f.news])if(i.length!==4||!i[2]||!i[3].startsWith('https://'))bad.push(i[0]);
+        for(const i of f.books)if(i.length!==3)bad.push(i[0]);for(const i of f.products)if(i.length!==2)bad.push(i[0])}
+      return bad.concat(keys.filter(k=>!L.fields[k]))}""", fields)
+    check("resources: every field has people with a source, tools and news", not gaps, str(gaps))
+    # Tabs show one type in full; "All" shows the first four of each.
+    visible = lambda: p.evaluate("[...document.querySelectorAll('.resource-grid')].filter(n=>n.offsetParent).map(n=>[...n.children].filter(c=>c.offsetParent).length)")
+    counts = await visible()
+    check("resources: all types start short", len(counts) == 8 and max(counts) == 4, str(counts))
+    await p.click(".resource-tabs >> text=Books"); counts = await visible()
+    check("resources: one tab shows everything of its type", len(counts) == 1 and counts[0] >= 10, str(counts))
+    await p.locator(".resource-more:visible").click(); check("resources: a section can be shortened", await visible() == [4])
+    await p.click(".resource-tabs >> text=All"); await p.locator(".resource-more:visible").first.click(); check("resources: a section can be opened", max(await visible()) >= 10)
+    paid = await p.evaluate("""()=>{const L=window.resourceLibrary,p=L.programmes.find(p=>p.name==='Coursera'),root=document.createElement('div');p.link='https://imp.example.net/c/1/2/3?u={encoded}';
+      window.lifeAlphaResources.render(root,{role:{title:'x',field:'data'},goals:[],names:new Map()});p.link='';
+      const links=[...root.querySelectorAll('.resource-item a')];return {paid:links.filter(a=>a.rel.includes('sponsored')).map(a=>a.href),plain:links.filter(a=>/coursera/.test(a.href)&&!a.rel.includes('sponsored')).length,told:root.textContent.includes('may earn a commission')}}""")
+    check("resources: a joined programme gets its links and the notice", len(paid["paid"]) == 3 and all(h.startswith("https://imp.example.net/c/1/2/3?u=https%3A%2F%2Fwww.coursera.org") for h in paid["paid"]) and not paid["plain"] and paid["told"], str(paid))
     # the test browser cannot reach the cover server, so the plain cover has to take over
     await p.wait_for_timeout(600)
     check("resources: a missing picture falls back to a plain cover", await p.evaluate("[...document.querySelectorAll('#resourcesContent .book-cover')].every(n=>n.querySelector('.book-plain')||n.querySelector('img')?.naturalWidth>20)"))
@@ -628,6 +654,8 @@ async def test_my_list(browser):
     tab = await p.inner_text("#resourcesTab")
     check("admin resources: reviews without names", "Changed how I talk to <b>patients</b>." in tab and "Healthcare" in tab and "Olga" not in tab and "Test User" not in tab and "example.com" not in tab, tab)
     check("admin resources: another account's text stays text", not await p.locator("#resourcesTab img").count())
+    programmes = await p.locator("#programmeRows tr").all_inner_texts()
+    check("admin resources: lists the affiliate programmes", len(programmes) == 11 and all("Not joined yet" in t for t in programmes) and "0 of 11" in await p.inner_text("#programmeNote"), str(programmes))
     await p.select_option("#libraryField", "design"); check("admin resources: filter by career field", await p.locator("#libraryRows tr").count() == 2)
     await p.select_option("#libraryField", "health"); await p.select_option("#libraryKind", "course"); check("admin resources: filter by type", "Wound care" in await p.inner_text("#libraryRows") and await p.locator("#libraryRows tr").count() == 1)
     # Sharing can be stopped, which removes what was shared.
