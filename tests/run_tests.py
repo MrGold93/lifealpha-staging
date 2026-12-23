@@ -670,11 +670,8 @@ async def test_drivers(browser):
     found = await p.evaluate("""()=>{let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647
       const days=Array.from({length:800},(_,i)=>({day:i,period:String(Math.floor(i/90)),helps:rnd()<.5?1:0,era:rnd()<(i>=360?.8:.2)?1:0,chance:rnd()<.5?1:0,noise:rnd()}))
       for(const d of days)d.out=(d.day>=360?20:0)+4*d.helps+5*d.noise
-      return window.lifeDrivers.find(days,['helps','era','chance'].map(k=>({name:k,value:d=>d[k]})).concat({name:'own',value:d=>d.helps,own:true}),d=>d.out).map(l=>[l.factor.name,l.same&&[l.same.clear,l.same.difference],l.next?.clear])}""")
-    by = {row[0]: row for row in found}
-    check("drivers: finds the habit that helps, and its size", by["helps"][1][0] and 3.2 < by["helps"][1][1] < 4.8, str(found))
-    check("drivers: a better year and chance are not taken for a link", not by["era"][1][0] and not by["chance"][1][0], str(found))
-    check("drivers: a part of the outcome is only compared with the next day", by["own"][1] is None, str(found))
+      return window.lifeDrivers.find(days,['helps','era','chance'].map(k=>({name:k,value:d=>d[k]})),d=>d.out).map(l=>[l.factor.name,l.difference])}""")
+    check("drivers: finds the habit that helps, not a better year or chance", [f[0] for f in found] == ["helps"] and 3.2 < found[0][1] < 4.8, str(found))
     activities = json.loads(re.search(r"const DEFAULT_ACTIVITIES = (\[.*?\]);", (ROOT / "app.html").read_text(encoding="utf-8")).group(1))
     letter = {a["code"]: chr(65 + i) for i, a in enumerate(activities)}; codes = [chr(65 + i) for i in range(len(activities))]
     rnd = random.Random(3); slots = {}
@@ -687,13 +684,9 @@ async def test_drivers(browser):
     await p.evaluate("location.hash='#profile'"); await p.wait_for_timeout(300)
     await p.set_input_files("#importFile", str(TMP / "drivers.html")); await p.click("#importSubmit"); await p.wait_for_timeout(4000)
     await p.evaluate("location.hash='#insights'"); await p.wait_for_timeout(1000)
-    for outcome in ("Daily rating", "Productive time", "Goals"):
-        await p.click(f"#driverOutcomes >> text={outcome}")
-        more, less, table = [await p.inner_text(x) for x in ("#driversMore", "#driversLess", "#drivers details")]
-        check(f"drivers: advice for {outcome.lower()}", "200 fully logged days" in await p.inner_text("#driverScope") and "NaN" not in more + less and "undefined" not in more + less and "Nature" not in less and "Sleep" not in less, more + " / " + less)
-        if outcome == "Productive time":
-            check("drivers: suggests less gaming, and counts the last 30 days", "Gaming" in less and "of your last 30 logged days. Try" in less, less)
-            await p.click("#drivers summary"); check("drivers: the table keeps what is not suggested", "Nature" in await p.inner_text("#driverTable"))
+    more, less, note = [await p.inner_text(x) for x in ("#driversMore", "#driversLess", "#driverNote")]
+    check("drivers: suggests more work and less gaming, with the last 30 days", more.startswith("Work") and "Gaming\n" in less and "−" in less and "−" not in more and "of your last 30 days. Try" in less and "200 full days" in note, more + " / " + less)
+    check("drivers: never suggests to cut nature or sleep, and stays short", "Nature" not in less and "Sleep" not in more + less and await p.locator("#driversMore li").count() <= 4 and await p.locator("#driversLess li").count() <= 4, less)
     await p.click("#reportDetail summary"); await p.wait_for_timeout(500)
     scopes = [await p.inner_text(x) for x in ("#patternScope", "#behaviourScope", "#timingChartScope")]
     check("insights: patterns use all days", all("200 fully logged days" in x for x in scopes), str(scopes))
@@ -759,6 +752,32 @@ async def test_streaks(browser):
     wide = await p.evaluate("Math.max(document.documentElement.scrollWidth-document.documentElement.clientWidth,...[...document.querySelectorAll('.pg-streak *')].map(n=>n.getBoundingClientRect().right-document.querySelector('#pgStreaks').getBoundingClientRect().right))")
     check("phone: streaks fit the screen", wide <= 1, f"{wide}px too wide")
     check("no page errors (streaks)", not errors, "; ".join(errors))
+
+async def test_week_columns(browser):
+    """Dashboard: week over week as clustered columns, one column per week."""
+    errors = []; p = await new_page(browser, errors)
+    activities = json.loads(re.search(r"const DEFAULT_ACTIVITIES = (\[.*?\]);", (ROOT / "app.html").read_text(encoding="utf-8")).group(1))
+    letter = {a["code"]: chr(65 + i) for i, a in enumerate(activities)}; codes = [chr(65 + i) for i in range(len(activities))]
+    monday = (datetime.date(2024, 1, 1) - datetime.date(1970, 1, 1)).days
+    # Work of 2, 4, 6 and 8 h a day in four weeks. The third week misses its Sunday, on which the fourth has no work.
+    slots = {}
+    for week in range(4):
+        for d in range(7):
+            if (week, d) != (2, 6): slots[str(monday + 7 * week + d)] = (letter["1.03"] * (0 if (week, d) == (3, 6) else 4 * (week + 1))).ljust(48, letter["3.01"])
+    ledger = json.dumps({"activities": activities, "days": [[int(d), 1] + [s.count(c) for c in codes] for d, s in slots.items()], "slots": slots})
+    (TMP / "weeks.html").write_text(f'<!doctype html><script type="application/json" id="portableLedger">{{"savedAt":0}}</script><script type="application/json" id="focusWorkbookData">{{}}</script><script type="application/json" id="ledgerData">{ledger}</script>')
+    await sign_up(p, "weeks@example.com"); await p.evaluate("location.hash='#profile'"); await p.wait_for_timeout(300)
+    await p.set_input_files("#importFile", str(TMP / "weeks.html")); await p.click("#importSubmit"); await p.wait_for_timeout(4000)
+    await p.evaluate("location.hash='#breakdown'"); await p.wait_for_timeout(400); await p.click("#progressLatest"); await p.wait_for_timeout(300)
+    work = p.locator(".pg-cluster").nth(1); text = await work.inner_text()
+    check("weeks: every week has its column, on the same weekdays", (await work.locator(".pg-week-columns span").all_inner_texts()) == ["2.0", "4.0", "6.0", "8.0"] and "+2 h (+33.3%)" in text, text)
+    heights = await work.evaluate("n=>[...n.querySelectorAll('i')].map(i=>i.getBoundingClientRect().height)")
+    check("weeks: the columns are in proportion", all(abs(h / heights[0] - i - 1) < .03 for i, h in enumerate(heights)), str(heights))
+    check("weeks: the legend names the weeks", (await p.locator(".pg-week-key span").all_inner_texts())[-1].startswith("22") and await p.locator(".pg-week-key span").count() == 4)
+    await p.click("#pgWeekly summary"); check("weeks: the table has the same numbers", "6 h\t8 h\t+2 h (+33.3%)" in await p.inner_text("#pgWeekly table"), await p.inner_text("#pgWeekly table"))
+    await p.set_viewport_size({"width": 390, "height": 844}); await p.wait_for_timeout(200)
+    check("phone: week columns fit", await p.evaluate("document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('.pg-week-columns')].every(n=>n.scrollWidth<=n.clientWidth)"))
+    check("no page errors (weeks)", not errors, str(errors)); await p.close()
 
 async def test_insight_colours(browser):
     errors = []; p = await new_page(browser, errors)
@@ -1137,7 +1156,7 @@ async def main():
         kwargs = {"args": ["--no-sandbox"]}
         if os.environ.get("CHROME_PATH"): kwargs["executable_path"] = os.environ["CHROME_PATH"]
         browser = await pw.chromium.launch(**kwargs)
-        for test in (test_accounts, test_import_plain, test_catalogue_and_layout, test_progress, test_saved_choices, test_dashboard_lock, test_insight_colours, test_drivers, test_star_goals, test_years_by_activity, test_streaks, test_versions, test_ranks, test_popup_for_rank, test_samples, test_celebrations, test_daily_shares, test_focus_points, test_resources, test_my_list, test_character):
+        for test in (test_accounts, test_import_plain, test_catalogue_and_layout, test_progress, test_saved_choices, test_dashboard_lock, test_week_columns, test_insight_colours, test_drivers, test_star_goals, test_years_by_activity, test_streaks, test_versions, test_ranks, test_popup_for_rank, test_samples, test_celebrations, test_daily_shares, test_focus_points, test_resources, test_my_list, test_character):
             if len(sys.argv) > 1 and sys.argv[1] not in test.__name__: continue
             try:
                 await test(browser)
