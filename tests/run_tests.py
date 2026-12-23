@@ -405,6 +405,52 @@ async def test_popup_for_rank(browser):
     check("rank pop-up: none when only the curve changed", not await popup())
     check("no page errors (rank pop-up)", not errors, "; ".join(errors))
 
+async def test_celebrations(browser):
+    errors = []; p = await new_page(browser, errors, rank_popup=True)
+    await sign_up(p, "celebrate@example.com"); await p.wait_for_timeout(600)
+    today = await p.evaluate("(()=>{const d=new Date();return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5})()")
+    letters = [a["code"] for a in json.loads(re.search(r"const DEFAULT_ACTIVITIES = (\[.*?\]);", (ROOT / "app.html").read_text(encoding="utf-8")).group(1))]
+    of = lambda code: chr(65 + letters.index(code))
+    shown = lambda: p.is_visible("#celebration")
+    async def fill(day, activity):
+        """Fills all 48 slots of a day on the website and closes the messages that come first."""
+        await p.evaluate("location.hash='#entry'"); await p.wait_for_timeout(300)
+        await p.fill("#entryDate", str(datetime.date(1970, 1, 1) + datetime.timedelta(days=day))); await p.dispatch_event("#entryDate", "change"); await p.wait_for_timeout(200)
+        await p.focus(".slot[data-slot='0']"); await p.keyboard.down("Shift")
+        for _ in range(47): await p.keyboard.press("ArrowDown")
+        await p.keyboard.up("Shift"); await p.keyboard.press("Enter"); await p.wait_for_timeout(150)
+        await p.fill("#activitySearch", activity); await p.click("#activityOptions button >> nth=0"); await p.wait_for_timeout(700)
+        waited = await p.is_visible("#loggingReward") and not await shown()
+        for _ in range(3):
+            for button in ("#closeLoggingReward", "#rankChange button"):
+                if await p.is_visible(button): await p.click(button); await p.wait_for_timeout(400)
+        return waited
+    # Two weeks, the second one better, without its Sunday.
+    sunday = today - (today + 3) % 7 - 1
+    neutral = of("4.01") * 48; half = of("1.03") * 24 + of("4.01") * 24
+    slots = {str(sunday - i): half if i < 7 else neutral for i in range(1, 14)}
+    await p.evaluate("""slots=>{const k='time-ledger-state-v2:'+window.ledgerCloud.uid;localStorage.setItem(k,JSON.stringify({slots,savedAt:Date.now()+1000}))}""", slots)
+    await p.reload(); await p.wait_for_timeout(2500)
+    if await p.is_visible("#rankChange"): await p.click("#rankChange button"); await p.wait_for_timeout(400)
+    check("celebrations: none for what was there before", await profile_days(p) == "13" and not await shown())
+    waited = await fill(sunday, "Work")
+    text = await p.inner_text("#celebration") if await shown() else ""
+    check("celebrations: come after the message of the day", waited and bool(text), text)
+    check("celebrations: a record names the improvement", "New record · Productive hours" in text and "24 h on" in text and "12 h more than your best so far" in text, text)
+    check("celebrations: at most three in full, the rest in one line", await p.locator("#celebrationList li").count() == 4 and "more" in text, text)
+    check("celebrations: record streak, full week and better week", all(t in text for t in ("Record streak · Logging", "Full week logged", "Better than last week")), text)
+    await p.set_viewport_size({"width": 390, "height": 844}); await p.wait_for_timeout(500)
+    check("phone: the celebration fits", await p.evaluate("(()=>{const d=document.getElementById('celebration'),r=d.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&d.scrollWidth<=d.clientWidth+1})()"))
+    await p.set_viewport_size({"width": 1300, "height": 860})
+    await p.click("#closeCelebration"); check("celebrations: can be closed", not await shown())
+    await fill(sunday, "Gaming")
+    check("celebrations: a lower result gets no message", not await shown())
+    await fill(sunday, "Work")
+    check("celebrations: the same result is celebrated once", not await shown())
+    await p.wait_for_timeout(3500); await p.reload(); await p.wait_for_timeout(2500)
+    check("celebrations: not repeated after a reload", not await shown())
+    check("no page errors (celebrations)", not errors, "; ".join(errors))
+
 async def test_star_goals(browser):
     errors = []; p = await new_page(browser, errors)
     await sign_up(p, "star@example.com"); await p.wait_for_timeout(600)
@@ -621,12 +667,13 @@ async def test_progress(browser):
     check("progress: checking goals adds 10 XP", f"{total + 10:,} XP" in await p.inner_text("#pgProfile"))
     await p.click("#pgCheckin [data-act=goals]"); await p.click("#closeProgressDialog")
     check("progress: goals count once per day", f"{total + 10:,} XP" in await p.inner_text("#pgProfile"))
-    gains = [int(re.sub(r"\D", "", g)) for g in await p.locator("#pgProfile .pg-xp-key b").all_inner_texts()][::-1]
+    gains = [int(re.sub(r"\D", "", g)) for g in await p.locator("#pgProfile .pg-xp-key b").all_inner_texts()][:0:-1]
     names = [n.split(" +")[0] for n in await p.locator("#pgProfile .pg-xp-key>span").all_inner_texts()]
     check("recent XP: the labels follow the bar, oldest first", names[:4] == ["Earlier", "2024", "Last 30 days", "Last 7 days"] and len(names) == 5, str(names))
     check("recent XP: day, 7 days, 30 days and the year add up", gains == [80 + focus[-1], 7 * 70 + 10 + sum(focus[-7:]), min(SAMPLE_DAYS, 30) * 70 + 10 + sum(focus[-30:]), total + 10], str(gains))
     bar = await p.evaluate("""(()=>{const b=document.querySelector('.pg-xp').getBoundingClientRect(),parts=[...document.querySelectorAll('.pg-xp i')].map(i=>[i.className,i.getBoundingClientRect(),getComputedStyle(i).backgroundColor]);
       return {names:parts.map(x=>x[0]),widths:parts.map(x=>x[1].width),shades:new Set(parts.map(x=>x[2])).size,inside:parts.at(-1)[1].right<=b.right+1}})()""")
+    check("recent XP: every label with XP has its part on the bar", len(bar["names"]) >= 4 and await p.locator("#pgProfile .pg-xp-key .pg-xp-earlier b").count() == 1, str(bar))
     check("recent XP: every part has its own visible shade", bar["names"][-1] == "pg-xp-day" and bar["shades"] == len(bar["names"]) and min(bar["widths"]) >= 6 and bar["inside"], str(bar))
     await p.click("#pgProfile [data-act=xp]")
     check("recent XP: listed under How XP works", f"Last 7 days · +{gains[1]:,} XP" in await p.inner_text("#progressMessage"), await p.inner_text("#progressMessage"))
@@ -930,7 +977,7 @@ async def main():
         kwargs = {"args": ["--no-sandbox"]}
         if os.environ.get("CHROME_PATH"): kwargs["executable_path"] = os.environ["CHROME_PATH"]
         browser = await pw.chromium.launch(**kwargs)
-        for test in (test_accounts, test_import_plain, test_catalogue_and_layout, test_progress, test_saved_choices, test_dashboard_lock, test_insight_colours, test_star_goals, test_streaks, test_versions, test_ranks, test_popup_for_rank, test_daily_shares, test_focus_points, test_resources, test_character):
+        for test in (test_accounts, test_import_plain, test_catalogue_and_layout, test_progress, test_saved_choices, test_dashboard_lock, test_insight_colours, test_star_goals, test_streaks, test_versions, test_ranks, test_popup_for_rank, test_celebrations, test_daily_shares, test_focus_points, test_resources, test_character):
             if len(sys.argv) > 1 and sys.argv[1] not in test.__name__: continue
             try:
                 await test(browser)
