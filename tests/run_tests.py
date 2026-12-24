@@ -386,6 +386,8 @@ async def test_checkin_popup(browser):
     check("check-in: not in the way on Data", not await shown())
     await p.goto(BASE + "app.html#breakdown"); await p.reload(); await p.wait_for_timeout(2500)
     check("check-in: opens again when it is no longer muted", await shown())
+    await p.goto(BASE + "app.html#goals"); await p.reload(); await p.wait_for_timeout(2500)
+    check("check-in: has its content on any page", await shown() and "of 100 XP" in await p.inner_text("#checkinBody"), await p.inner_text("#checkinDialog"))
     # Fill today, record discipline and check the goals: 100%.
     await p.click("#pgCheckin [data-act=entry] >> nth=0"); await p.wait_for_timeout(300)
     check("check-in: Log time leads to Data", p.url.endswith("#entry") and not await shown())
@@ -905,6 +907,14 @@ async def test_week_columns(browser):
     check("weeks: the columns are in proportion", all(abs(h / heights[0] - i - 1) < .03 for i, h in enumerate(heights)), str(heights))
     check("weeks: the legend names the weeks", (await p.locator(".pg-week-key span").all_inner_texts())[-1].startswith("22") and await p.locator(".pg-week-key span").count() == 4)
     await p.click("#pgWeekly summary"); check("weeks: the table has the same numbers", "6 h\t8 h\t+2 h (+33.3%)" in await p.inner_text("#pgWeekly table"), await p.inner_text("#pgWeekly table"))
+    # The periods end on the latest complete day, also in the middle of a week: Thursday 25 January is added here.
+    slots[str(monday + 24)] = slots.pop(str(monday + 27)); [slots.pop(str(monday + d)) for d in (25, 26)]
+    ledger = json.dumps({"activities": activities, "days": [[int(d), 1] + [s.count(c) for c in codes] for d, s in slots.items()], "slots": slots})
+    (TMP / "weeks.html").write_text(f'<!doctype html><script type="application/json" id="portableLedger">{{"savedAt":0}}</script><script type="application/json" id="focusWorkbookData">{{}}</script><script type="application/json" id="ledgerData">{ledger}</script>')
+    await p.evaluate("location.hash='#profile'"); await p.wait_for_timeout(300); await p.set_input_files("#importFile", str(TMP / "weeks.html")); await p.click("#importSubmit"); await p.wait_for_timeout(4000)
+    await p.evaluate("location.hash='#breakdown'"); await p.wait_for_timeout(400); await p.evaluate("document.getElementById('progressLatest').click()"); await p.wait_for_timeout(300)
+    keys = [t.replace("\u2009", "").replace(" ", "") for t in await p.locator(".pg-week-key span").all_inner_texts()]
+    check("weeks: the last seven days end on the latest complete day", keys == ["29Dec2023–4Jan2024", "5–11Jan", "12–18Jan", "19–25Jan"], str(keys))
     await p.set_viewport_size({"width": 390, "height": 844}); await p.wait_for_timeout(200)
     check("phone: week columns fit", await p.evaluate("document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('.pg-week-columns')].every(n=>n.scrollWidth<=n.clientWidth)"))
     check("no page errors (weeks)", not errors, str(errors)); await p.close()
