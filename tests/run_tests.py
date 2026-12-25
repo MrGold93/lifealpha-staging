@@ -302,15 +302,16 @@ async def test_focus_points(browser):
     check("focus: calculated from the first recorded day, and J.R. and N.R. stay", len(rows) == 3 and [r[1] for r in rows] == ["5", "10", "15"] and rows[0][0] == "3" and [rows[2][0], rows[2][2]] == ["1", "2"], str(rows))
     stored = await p.evaluate("JSON.parse(localStorage.getItem('time-ledger-state-v2:'+window.ledgerCloud.uid)).focusEdits")
     check("focus: earlier typed values stay stored", stored[str(today)] == [3, 7, None] and stored[str(today - 2)] == [1, 99, 2], str(stored))
-    # N.R. is finished just before bed: today asks for yesterday's, and saves it there.
-    await p.evaluate("location.hash='#entry'"); await p.wait_for_timeout(300)
-    label = await p.inner_text("#focusNRLabel"); await p.fill("#focusNR", "8"); await p.click("#focusForm [type=submit]"); await p.wait_for_timeout(200)
+    # N.R. is finished just before bed: the pop-up asks for yesterday's, while Data has the values of the day itself.
+    await p.evaluate("location.hash='#breakdown'"); await p.wait_for_timeout(300); await p.click("#openCheckin")
+    label = await p.inner_text("#checkinDiscipline"); was = await p.input_value("#checkinJR")
+    await p.fill("#checkinJR", "4"); await p.fill("#checkinNR", "8"); await p.click("#checkinDiscipline button"); await p.wait_for_timeout(200)
     stored = await p.evaluate("JSON.parse(localStorage.getItem('time-ledger-state-v2:'+window.ledgerCloud.uid)).focusEdits")
-    check("N.R.: asked for yesterday and saved to yesterday", label == "N.R. of yesterday" and stored[str(today - 1)] == [None, None, 8] and stored[str(today)] == [3, 7, None], label + str(stored))
-    await p.click("#entryPrev"); await p.wait_for_timeout(200)
-    check("N.R.: an earlier day names the day before it", re.fullmatch(r"N\.R\. of \d+ \w{3}", await p.inner_text("#focusNRLabel")) and await p.input_value("#focusNR") == "2", await p.inner_text("#focusNRLabel"))
-    await p.click("#entryNext"); await p.wait_for_timeout(200)
-    check("N.R.: comes back on today", await p.input_value("#focusNR") == "8" and await p.input_value("#focusJR") == "3")
+    check("N.R.: the pop-up saves it to yesterday, and J.R. to today", "N.R. yesterday" in label and was == "3" and stored[str(today - 1)] == [None, None, 8] and stored[str(today)] == [4, 7, None], label + str(stored))
+    check("N.R.: the pop-up counts it for today", "3 of 3 values" in await p.inner_text("#checkinDiscipline"), await p.inner_text("#checkinDiscipline"))
+    await p.click("#closeCheckin"); await p.evaluate("location.hash='#entry'"); await p.wait_for_timeout(300); await p.click("#entryToday")
+    here = [await p.input_value("#focusJR"), await p.input_value("#focusNR")]; await p.click("#entryPrev"); await p.wait_for_timeout(200)
+    check("N.R.: Data shows it on its own day", here == ["4", ""] and await p.input_value("#focusNR") == "8", str(here))
     check("no page errors (focus)", not errors, "; ".join(errors))
 
 async def test_ranks(browser):
@@ -412,9 +413,6 @@ async def test_checkin_popup(browser):
     check("check-in: has its content on any page", await shown() and "of 100 XP" in await p.inner_text("#checkinBody"), await p.inner_text("#checkinDialog"))
     # Fill today, record discipline and check the goals: 100%.
     check("check-in: the big button leads to the first open step", await p.inner_text(".checkin-next") == "Log time")
-    await p.click("#pgCheckin [data-act=discipline]"); await p.wait_for_timeout(700)
-    check("check-in: Discipline leads to its form", p.url.endswith("#entry") and await p.evaluate("(r=>r.top>=0&&r.bottom<=innerHeight+1)(document.getElementById('focusForm').getBoundingClientRect())"))
-    await p.goto(BASE + "app.html#breakdown"); await p.reload(); await p.wait_for_timeout(2500)
     await p.click("#pgCheckin .checkin-step[data-act=entry]"); await p.wait_for_timeout(300)
     check("check-in: Log time leads to Data", p.url.endswith("#entry") and not await shown())
     await p.focus(".slot[data-slot='0']"); await p.keyboard.down("Shift")
@@ -425,9 +423,9 @@ async def test_checkin_popup(browser):
     if await p.is_visible("#rankChange"): await p.click("#rankChange button")
     for field, value in zip(["#focusJR", "#focusNR"], ["40", "10"]): await p.fill(field, value)
     await p.fill("#focusNR", ""); await p.click("#focusForm [type=submit]"); await p.evaluate("location.hash='#breakdown'"); await p.wait_for_timeout(300)
-    await p.click("#openCheckin"); check("check-in: asks for yesterday's N.R.", "Still open: yesterday’s N.R." in await p.inner_text("#pgCheckin"), await p.inner_text("#pgCheckin"))
-    await p.click("#closeCheckin"); await p.evaluate("location.hash='#entry'"); await p.wait_for_timeout(300); await p.fill("#focusNR", "10")
-    await p.click("#focusForm [type=submit]"); await p.evaluate("location.hash='#breakdown'"); await p.wait_for_timeout(300)
+    await p.click("#openCheckin"); await p.click("#pgCheckin .checkin-next")
+    check("check-in: the button leads to the empty field", await p.evaluate("document.activeElement.id") == "checkinNR"); await p.fill("#checkinNR", "10")
+    await p.click("#pgCheckin [data-act=goals]"); await p.click("#closeProgressDialog"); await p.click("#closeCheckin")   # typed values are kept without Save
     await p.click("#openCheckin"); await p.click("#pgCheckin [data-act=goals]"); await p.click("#closeProgressDialog")
     check("check-in: reaches 100%", "100 of 100 XP" in await p.inner_text("#pgCheckin"), await p.inner_text("#pgCheckin")); await p.click("#closeCheckin"); await p.wait_for_timeout(1500)
     await p.reload(); await p.wait_for_timeout(2500)
@@ -451,7 +449,7 @@ async def test_popup_for_rank(browser):
     check("rank pop-up: none without a rank", not await popup())
     check("rank pop-up: opening the app without a rank saves nothing", await p.evaluate("localStorage.getItem('time-ledger-state-v2:'+window.ledgerCloud.uid)") is None)
     await p.evaluate("location.hash='#breakdown'"); await p.wait_for_timeout(300)
-    await p.select_option("#pgUniform", "1"); await p.wait_for_timeout(600)   # any change of the person's own
+    await p.evaluate("location.hash='#profile'"); await p.wait_for_timeout(500); await p.click("#characterUniform button >> nth=1"); await p.evaluate("location.hash='#breakdown'"); await p.wait_for_timeout(600)   # any change of the person's own
     await load(days(14, neutral))
     check("rank pop-up: the first rank", await popup() and "Your first rank" in await p.inner_text("#rankChangeDetails") and await p.inner_text("#rankChangeName") == "Gold 4")
     await close(); await p.reload(); await p.wait_for_timeout(2000)
@@ -1197,7 +1195,8 @@ async def test_progress(browser):
     await p.reload(); await p.wait_for_timeout(1800); await go("goals")
     check("challenge: older saved choices are kept", await p.input_value("#starChallenge0") == "24.5" and not await p.is_checked("#challenge3") and await p.locator("#challenge6").count() == 0)
     await go("breakdown"); await pick_day(p, "#progressLatest"); await p.wait_for_timeout(200)
-    await p.select_option("#pgUniform", "2")
+    check("character: the uniform is not chosen on the Dashboard", await p.locator("#pgProfile select").count() == 0)
+    await go("profile"); await p.click("#characterUniform button >> nth=2"); await go("breakdown")
     await tab("achievements")
     check("progress: lists earned and open badges", await p.is_visible("#pgEarned article") and await p.is_visible("#pgRemaining article"))
     await tab("year")
@@ -1205,7 +1204,8 @@ async def test_progress(browser):
     await p.wait_for_timeout(3500)
     await p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('time-ledger-')).forEach(k=>localStorage.removeItem(k))")
     await p.reload(); await p.wait_for_timeout(2000); await pick_day(p, "#progressLatest"); await p.wait_for_timeout(200)
-    check("progress: choices come back from the account", await p.evaluate("document.getElementById('pgUniform').value") == "2" and "of 24.5 h" in await p.inner_text("#pgWeek") and f"{total + 10:,} XP" in await p.inner_text("#pgProfile"))
+    await go("profile"); uniform = await p.evaluate("[...document.querySelectorAll('#characterUniform button')].findIndex(b=>b.ariaPressed==='true')"); await go("breakdown")
+    check("progress: choices come back from the account", uniform == 2 and "of 24.5 h" in await p.inner_text("#pgWeek") and f"{total + 10:,} XP" in await p.inner_text("#pgProfile"))
 
     # Discipline points count as XP, next to the 20 XP for recording all three values.
     async def discipline(*values):
@@ -1217,7 +1217,7 @@ async def test_progress(browser):
     text = await discipline("40", "10.4")
     check("discipline: points add to the overall XP", f"{total + 10 + 20 + 50:,} XP" in text, text)
     text = await check_in(p); await p.click("#closeCheckin")
-    check("discipline: the check-in shows the points", f"{40 + focus[-1]} points" in text and "All 3 values" in text, text)
+    check("discipline: the check-in shows the points", f"{50 + focus[-1]} points" in text, text)
     text = await discipline("40", "")
     check("discipline: points count before all three are recorded", f"{total + 10 + 40:,} XP" in text, text)
     text = await discipline("-300", "0")
@@ -1367,6 +1367,10 @@ async def test_character(browser):
     check("hair: a chosen style stays with another sex", await hair() == "Ponytail")
     await p.wait_for_timeout(3000); await p.reload(); await p.wait_for_timeout(1800); await go("profile")
     check("hair: the choice comes back from the account", await hair() == "Ponytail")
+    before = await picture("profileCharacter"); await p.click("#characterUniform button:text-is('Forest')"); await p.wait_for_timeout(200)
+    check("uniform: chosen from a list in Profile", await p.locator("#characterUniform button").count() == 6 and await picture("profileCharacter") != before)
+    small = await p.evaluate("[...document.querySelectorAll('.character-list canvas')].map(c=>c.toDataURL())")
+    check("lists: every hairstyle and uniform has its own small picture", len(small) == 18 and len(set(small)) == 18)
     await p.set_viewport_size({"width": 390, "height": 844}); await p.wait_for_timeout(300)
     check("phone: the character card fits the screen", await p.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"))
     check("no page errors (character)", not errors, "; ".join(errors))
