@@ -225,10 +225,9 @@ function levelCard(xp, count, end, rating = '') {
   <h2>Level ${level}</h2><div class="pg-row"><b>${number(xp)} XP</b><small>${number(next)} XP</small></div>
   ${xpBar(recentXp(xp, end), xp, next)}
   <p>${number(xpLeft)} XP${daysLeft ? ' and ' + daysLeft + ' days' : ''} to Level ${level + 1} · <button type="button" class="pg-link" data-act="xp">How XP works</button></p>
-  ${rating}
   <div class="pg-actions"><button type="button" class="pg-share" data-act="share">Share</button><small>Click to salute · Drag to turn</small></div></div>
   ${rankBadge(end)}
-  <canvas width="720" height="580" role="button" tabindex="0" id="pgExplorer" aria-label="Salute. Drag to turn the explorer."></canvas></section>`
+  <div class="pg-figure"><canvas width="720" height="580" role="button" tabindex="0" id="pgExplorer" aria-label="Salute. Drag to turn the explorer."></canvas>${rating}</div></section>`
 }
 
 // ---------- the explorer ----------
@@ -420,7 +419,7 @@ function share() {
   const full = rows.filter(r => r.day <= today), quarterTo = end => full.filter(r => r.day > end - 90 && r.day <= end)
   const quarter = quarterTo(today).length ? quarterTo(today) : quarterTo(ledger.latest)   // after a long break, the last 90 days that were logged
   const score = quarter.length ? Math.round(mean(quarter, 'rating')) : null, [silver, gold] = settings.rules.overall
-  const data = { score, tier: score === null ? '' : score >= gold ? 'gold' : score >= silver ? 'silver' : 'bronze', days: full.length, streak: streakOf(undefined, today).longest, character: null, rank: 0, level: null }
+  const data = { score, silver, gold, tier: score === null ? '' : score >= gold ? 'gold' : score >= silver ? 'silver' : 'bronze', days: full.length, streak: streakOf(undefined, today).longest, character: null, rank: 0, level: null }
   if (!settings.plain) {
     const { total } = experience(full, today), { level, base, next, xpLeft } = levelFor(total, full.length), { rank, shown = rank, provisional = false } = rankNow()
     Object.assign(data, { character: { look: settings, pins: medals(full, today).pins }, rank: shown, provisional, level, xp: total, xpLeft, progress: Math.max(0, Math.min(1, (total - base) / (next - base))) })
