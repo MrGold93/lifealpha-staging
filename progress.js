@@ -224,7 +224,7 @@ function levelCard(xp, count, end) {
   <h2>Level ${level}</h2><div class="pg-row"><b>${number(xp)} XP</b><small>${number(next)} XP</small></div>
   ${xpBar(recentXp(xp, end), xp, next)}
   <p>${number(xpLeft)} XP${daysLeft ? ' and ' + daysLeft + ' days' : ''} to Level ${level + 1} · <button type="button" class="pg-link" data-act="xp">How XP works</button></p>
-  <div class="pg-actions"><small>Click to salute · Drag to turn</small></div></div>
+  <div class="pg-actions"><button type="button" class="pg-share" data-act="share">Share</button><small>Click to salute · Drag to turn</small></div></div>
   ${rankBadge(end)}
   <canvas width="720" height="580" role="button" tabindex="0" id="pgExplorer" aria-label="Salute. Drag to turn the explorer."></canvas></section>`
 }
@@ -412,6 +412,18 @@ function overallScore() {
   <div class="pg-ovr"><strong>${whole(score)}</strong><small>Overall</small></div>
   <div><b>Daily rating</b><small>${quarter.length ? '90-day average · ' + quarter.length + ' complete' : 'No complete days in the last 90'}</small>
   <div class="pg-ovr-stats">${stat(day, whole(rated?.rating ?? null))}${stat('7 days', whole(mean(span(7), 'rating')))}${stat('Best day', whole(quarter.length ? Math.max(...quarter.map(r => r.rating)) : null))}</div></div></div>`
+}
+function share() {
+  refresh()
+  const full = rows.filter(r => r.day <= today), quarterTo = end => full.filter(r => r.day > end - 90 && r.day <= end)
+  const quarter = quarterTo(today).length ? quarterTo(today) : quarterTo(ledger.latest)   // after a long break, the last 90 days that were logged
+  const score = quarter.length ? Math.round(mean(quarter, 'rating')) : null, [silver, gold] = settings.rules.overall
+  const data = { score, tier: score === null ? '' : score >= gold ? 'gold' : score >= silver ? 'silver' : 'bronze', days: full.length, streak: streakOf(undefined, today).longest, character: null, rank: 0, level: null }
+  if (!settings.plain) {
+    const { total } = experience(full, today), { level, base, next } = levelFor(total, full.length), { rank, shown = rank, provisional = false } = rankNow()
+    Object.assign(data, { character: { look: settings, pins: medals(full, today).pins }, rank: shown, provisional, level, xp: total, progress: Math.max(0, Math.min(1, (total - base) / (next - base))) })
+  }
+  window.lifeShare.open(data)
 }
 // How far the graph can be trusted: a day that is not fully logged is missing from it. This says something about the data, not about the person,
 // so it stands beside the graph and not in it. The goal for it is on the Goals page.
@@ -880,6 +892,7 @@ for (const area of [page, el('checkinDialog')]) area.addEventListener('click', e
   if (act === 'goals' && row) showGoals(row)
   if (act === 'xp') showExperience(shownEnd)
   if (act === 'rank') showRanks(shownEnd)
+  if (act === 'share') share()
 })
 el('progressTabs').addEventListener('click', event => {
   if (!event.target.dataset.tab) return
@@ -901,25 +914,69 @@ el('closeProgressDialog').addEventListener('click', () => el('progressDialog').c
 // ---------- all goals, edited on the Goals page ----------
 function renderStarGoals() {
   const field = (id, name, value, unit, max, step, min = step) => `<label><input type="number" required id="${id}" aria-label="${escapeText(name)}, ${unit}" min="${min}" max="${max}" step="${step}" value="${value}"> ${unit}</label>`
-  const row = (name, about, control) => `<div class="pg-row"><div><b>${escapeText(name)}</b><small>${escapeText(about)}</small></div><div class="pg-actions">${control}</div></div>`
+  const row = (name, about, control, line = '') => `<div class="pg-row"><div><b>${escapeText(name)}</b><small>${escapeText(about)}</small></div>${line && `<div class="goal-line" data-line="${line}"><span role="img"><i></i><u></u></span><em></em></div>`}<div class="pg-actions">${control}</div></div>`
   const perDay = week => oneDecimal(week / 7) + ' h a day on average'
   const own = ledger.goals.map((goal, i) => {
     const name = goalName(goal), days = goalDays[goal.schedule], edit = `<button class="btn" type="button" data-goal="${i}" aria-label="Edit ${escapeText(name)}">Edit</button>`
     if (goal.type === 'wake') return row(name, 'By ' + ledger.goalClock(goal.target) + ' on ' + days + ' days a week', edit)
-    return row(name, (goal.direction === 'min' ? 'At least' : 'At most') + ', over ' + days + ' days a week', edit + field('starGoal' + i, name, goalWeek(goal), 'hours / week', 24 * days, .1, goal.direction === 'min' ? .1 : 0))
+    return row(name, (goal.direction === 'min' ? 'At least' : 'At most') + ', over ' + days + ' days a week', edit + field('starGoal' + i, name, goalWeek(goal), 'hours / week', 24 * days, .1, goal.direction === 'min' ? .1 : 0), 'starGoal' + i)
   })
   // A goal of the person's own takes the place of the challenge for the same activity.
-  const weekly = challenges.map(([name, key], i) => active(i) && ownWeek(key, 'min') === null ? row(name, perDay(challengeWeek(i)), field('starChallenge' + i, name, challengeWeek(i), 'hours / week', 168, .5)) : '')
+  const weekly = challenges.map(([name, key], i) => active(i) && ownWeek(key, 'min') === null ? row(name, perDay(challengeWeek(i)), field('starChallenge' + i, name, challengeWeek(i), 'hours / week', 168, .5), 'starChallenge' + i) : '')
   const below = limits.map(([key, name, about, unit]) => key === 'gaming' && ownWeek(key, 'max') !== null ? '' : row(name, about + (settings.star.limits[key] === null ? ' · Automatic, from your last quarter' : ''),
-    field('starLimit-' + key, name, limitWeek(key), unit + ' / week', unit === 'days' ? 7 : 168, unit === 'days' ? 1 : .5, 0)))
+    field('starLimit-' + key, name, limitWeek(key), unit + ' / week', unit === 'days' ? 7 : 168, unit === 'days' ? 1 : .5, 0), 'starLimit-' + key))
   el('starRows').innerHTML = [
-    row('Work / Creation', perDay(workWeek()), field('starWork', 'Work / Creation', workWeek(), 'hours / week', 168, .5)), ...own, ...weekly,
-    row('Discipline', 'J.R. + Focus + N.R., the average of a day', field('starDiscipline', 'Discipline', settings.star.disciplinePoints, 'points / day', 1000, 1)),
-    row('Data quality', 'Days with all 48 slots filled. Not in the graph, shown beside it', field('starTimeLog', 'Data quality', settings.star.timeLog, 'days / week', 7, 1)),
+    row('Work / Creation', perDay(workWeek()), field('starWork', 'Work / Creation', workWeek(), 'hours / week', 168, .5), 'starWork'), ...own, ...weekly,
+    row('Discipline', 'J.R. + Focus + N.R., the average of a day', field('starDiscipline', 'Discipline', settings.star.disciplinePoints, 'points / day', 1000, 1), 'starDiscipline'),
+    row('Data quality', 'Days with all 48 slots filled. Not in the graph, shown beside it', field('starTimeLog', 'Data quality', settings.star.timeLog, 'days / week', 7, 1), 'starTimeLog'),
     '<h3>Stay below</h3>', ...below
   ].join('')
   el('starStatus').textContent = ''
+  drawGoalWeek()
 }
+// Hours of sleep a night.
+function sleepGoal() { const own = ledger.goals.find(g => g.activityId === areaIds.sleep && g.direction === 'min'); return own ? own.target / 60 : areaWeek(1) / 7 }
+const weekColours = ['#2f9a62', '#4f7fd1', '#d99a36', '#1d9aa3', '#9b72cf', '#e07a5f', '#8a9a2f', '#c25b92']
+let goalWeekBack = 0   // 0: this week, -1: the one before
+// The bars of the goals: what was spent in that week, against the numbers in the fields, also while typing.
+function drawGoalWeek() {
+  const now = ledger.today(), start = now - (ledger.date(now).getUTCDay() + 6) % 7 + 7 * goalWeekBack, end = Math.min(start + 6, now)
+  const days = Array.from({ length: end - start + 1 }, (_, i) => start + i), focus = ledger.focus(), spent = {}
+  for (const day of days) for (const slot of ledger.daySlots(day)) { const a = ledger.activities[slot.charCodeAt(0) - 65]; if (a) spent[a.id] = (spent[a.id] ?? 0) + .5 }
+  const idOf = slot => ledger.activities[slot.charCodeAt(0) - 65]?.id, inGroup = ledger.activities.filter(a => a.group.key === 'productive').map(a => a.id)
+  const value = id => el(id)?.valueAsNumber || 0, sum = codes => codes.reduce((all, code) => all + (spent[code] ?? 0), 0)
+  // What each field is about: activities, or a number of its own.
+  const parts = [{ id: 'starWork', name: 'Work / Creation', codes: ['1.03', '1.06'] },
+    ...ledger.goals.map((goal, i) => goal.type === 'activity' && { id: 'starGoal' + i, name: goalName(goal), codes: [goal.activityId], limit: goal.direction === 'max' }),
+    ...challenges.map(([name, key], i) => ({ id: 'starChallenge' + i, name, codes: areaIds[key] ? [areaIds[key]] : inGroup, wide: !areaIds[key] })),
+    { id: 'starLimit-screen', codes: ['2.04', '2.05'], limit: true }, { id: 'starLimit-gaming', codes: ['2.04'], limit: true }].filter(part => part && el(part.id))
+  const points = days.filter(day => focus.has(day)).map(day => disciplinePoints(focus, day)), full = days.filter(day => logged(day) === FULL_DAY)
+  const done = { ...Object.fromEntries(parts.map(part => [part.id, [sum(part.codes), ' h', part.limit]])),
+    starDiscipline: [points.length ? Math.round(points.reduce((a, b) => a + b, 0) / points.length) : 0, ''], starTimeLog: [full.length, ' d'],
+    'starLimit-late': [days.filter(day => [46, 47].some(i => ['2.04', '2.05'].includes(idOf(ledger.daySlots(day)[i])))).length, ' d', true],
+    'starLimit-short': [full.filter(day => ledger.behaviourDay(day).sleep < sleepGoal()).length, ' d', true] }
+  for (const line of el('starRows').querySelectorAll('.goal-line')) {
+    const [got, unit, limit] = done[line.dataset.line], goal = value(line.dataset.line), most = Math.max(got, goal, 1) * 1.04, text = (unit === ' h' ? oneDecimal(got) : number(got)) + unit
+    line.dataset.state = limit ? got > goal ? 'over' : 'ok' : got >= goal ? 'met' : 'open'
+    line.querySelector('i').style.width = 100 * got / most + '%'; line.querySelector('u').style.left = 100 * goal / most + '%'
+    line.lastChild.textContent = text; line.firstChild.setAttribute('aria-label', text)
+  }
+  el('goalWeekDates').textContent = ledger.fmt(start) + ' – ' + ledger.fmt(start + 6)
+  for (const button of el('starForm').querySelectorAll('[data-week]')) button.setAttribute('aria-pressed', String(Number(button.dataset.week) === goalWeekBack))
+  // The week of 168 hours: every goal as a part of it, and what is left.
+  const { WEEK, week, usualWeek, rating } = window.lifeBudget, facts = ledger.facts(), usual = usualWeek(facts)
+  const goals = parts.filter(part => !part.limit).sort((a, b) => !!a.wide - !!b.wide), of = list => list.map(part => ({ codes: part.codes, hours: value(part.id) }))
+  const { planned, plan } = week(of(goals), of(parts.filter(part => part.limit)), usual ?? {}), left = WEEK - planned, pieces = []
+  let before = 0
+  for (const part of goals) { const hours = part.wide ? planned - before : value(part.id); if (part.wide ? hours > 0 : hours) pieces.push([part.wide ? 'Other productive time' : part.name, hours, weekColours[pieces.length % weekColours.length]]); if (!part.wide) before += hours }
+  if (left > 0) pieces.push(['Everything else', left, ''])
+  const rates = usual && plan ? [['With these goals', rating(facts, plan)], ['Your last four weeks', rating(facts, usual)]] : [], top = Math.max(1, ...rates.map(([, rate]) => rate))
+  el('goalBudget').innerHTML = `<div class="goal-week">${pieces.map(([name, hours, color]) => `<div style="flex:${hours} 1 0;--part:${color || 'transparent'}"${color ? '' : ' class="rest"'} title="${escapeText(name)}: ${oneDecimal(hours)} h"></div>`).join('')}</div>
+    <div class="goal-parts">${pieces.map(([name, hours, color]) => `<span style="--part:${color || 'var(--line)'}">${escapeText(name)} <b>${oneDecimal(hours)} h</b></span>`).join('')}</div>
+    ${left < 0 ? `<p class="goal-over" role="alert">${oneDecimal(-left)} h more than the 168 h of a week</p>` : rates.length ? `<div class="goal-rates"><strong>Daily rating</strong>${rates.map(([name, rate]) => `<span>${name}</span><i><u style="width:${100 * Math.max(0, rate) / top}%"></u></i><b>${number(Math.round(rate))}%</b>`).join('')}</div>` : ''}`
+}
+el('starForm').addEventListener('input', drawGoalWeek)
+el('starForm').addEventListener('click', event => { const { week } = event.target.dataset; if (week !== undefined) { goalWeekBack = Number(week); drawGoalWeek() } })
 el('starForm').addEventListener('submit', event => {
   event.preventDefault()
   // An untouched target keeps following its weekly challenge.
@@ -1041,8 +1098,8 @@ return {
   plain: () => settings.plain,
   early: () => settings.early,
   setEarly(slot) { settings.early = slot; window.progressRules.setEarly(slot); before = null; save(); refresh(); before = achievements(); if (page.offsetParent) render() },
-  // Counts for the picture to share.
-  counts() { const log = streakOf(undefined, today), full = rows.filter(r => r.day <= today); return { level: settings.plain ? null : levelFor(experience(full, today).total, full.length).level, days: full.length, streak: log.longest } },
+  // The picture to share: always how things are now.
+  share,
   // After every change: first the rank, then the smaller celebrations.
   changed() { checkRank(); celebrate() },
   // From now on, a changed rank is announced. Called once the curve is known.
@@ -1056,7 +1113,7 @@ return {
   useRankCurve(curve) { window.lifeRanks.curve = curve; if (page.offsetParent) { refresh(); render() } },
   goalFor,
   disciplineGoal: () => settings.star.disciplinePoints,
-  sleepGoal: () => { const own = ledger.goals.find(g => g.activityId === areaIds.sleep && g.direction === 'min'); return own ? own.target / 60 : areaWeek(1) / 7 },
+  sleepGoal,
   renderStarGoals,
   renderStreaks,
   // The head of Insights: the same card as on the Dashboard, for that day.
@@ -1066,6 +1123,7 @@ return {
     box.innerHTML = levelCard(total, history.length, date).replace(/ id="pg\w+"/g, '')   // the Dashboard has the ids
     figures.mountCharacter(box.querySelector('canvas'), settings, medals(history, date).pins)
     box.querySelector('[data-act=rank]').onclick = () => showRanks(date)
+    box.querySelector('[data-act=share]').onclick = share
     box.querySelector('[data-act=xp]').onclick = () => showExperience(date)
   },
   renderWeek(date) {
