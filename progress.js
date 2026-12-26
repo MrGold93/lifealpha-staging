@@ -120,7 +120,8 @@ function experience(history, end) {
   const disciplineDays = recorded.filter(day => disciplineDone(focus, day)).length
   const points = recorded.reduce((sum, day) => sum + disciplinePoints(focus, day), 0)
   const reviews = history.reduce((sum, row) => sum + bonus(row.day), 0)
-  return { disciplineDays, points, reviews, total: history.length * 50 + disciplineDays * 20 + points + reviews }
+  const done = ledger.finished(end)   // books, courses, podcasts and so on from My list
+  return { disciplineDays, points, reviews, done, total: history.length * 50 + disciplineDays * 20 + points + reviews + done.xp }
 }
 function levelFor(xp, count) {
   const { xp: steps, days } = settings.rules
@@ -218,8 +219,9 @@ function showRanks(end, year = tab === 'year') {
   show('Ranks', `<p>${status}</p><div class="pg-ranks">${ranks.map((item, i) => `<div title="${item.name}"${i + 1 === rank ? ' class="current" aria-current="true"' : ''}>${badge(i + 1)}</div>`).join('')}</div>`)
 }
 // `rating` is the plate with the daily rating, or nothing in Year in review, which is not about one day.
+// The frame of the character has the metal of the overall rating on that day.
 function levelCard(xp, count, end, rating = '') {
-  const { level, next, xpLeft, daysLeft } = levelFor(xp, count)
+  const { level, base, next, xpLeft, daysLeft } = levelFor(xp, count)
   return `<section class="pg-hero" id="pgProfile"><div class="pg-art"></div>
   <div class="pg-hero-text"><span class="pg-tag">${number(count)} days logged · Through ${ledger.fmt(end)}</span>
   <h2>Level ${level}</h2><div class="pg-row"><b>${number(xp)} XP</b><small>${number(next)} XP</small></div>
@@ -227,7 +229,7 @@ function levelCard(xp, count, end, rating = '') {
   <p>${number(xpLeft)} XP${daysLeft ? ' and ' + daysLeft + ' days' : ''} to Level ${level + 1} · <button type="button" class="pg-link" data-act="xp">How XP works</button></p>
   <div class="pg-actions"><button type="button" class="pg-share" data-act="share">Share</button><small>Click to salute · Drag to turn</small></div></div>
   ${rankBadge(end)}
-  <div class="pg-figure"><canvas width="720" height="580" role="button" tabindex="0" id="pgExplorer" aria-label="Salute. Drag to turn the explorer."></canvas>${rating}</div></section>`
+  <div class="pg-figure"><div class="portrait ${overall(end).tier}">${figures.dial((xp - base) / (next - base))}<canvas width="720" height="580" role="button" tabindex="0" id="pgExplorer" aria-label="Salute. Drag to turn the explorer."></canvas></div>${rating}</div></section>`
 }
 
 // ---------- the explorer ----------
@@ -401,14 +403,17 @@ function goalMetrics() {
   axes.push(['Discipline', Math.min(points ?? 0, pointsGoal), points === null ? 0 : pointsGoal, (points === null ? '' : 'Avg ' + number(Math.round(points)) + ' points a day · ') + 'Goal ' + pointsGoal + ' points a day'])
   return axes
 }
-// The average daily rating of the last 90 days, shown like the overall score on a player card.
+// The average daily rating of the last 90 days and its metal. The metal follows the rating as shown, so 60 has the metal of 60.
+function overall(end) {
+  const quarter = rows.filter(r => r.day > end - 90 && r.day <= end), score = mean(quarter, 'rating'), [silver, gold] = settings.rules.overall
+  return { quarter, score, silver, gold, tier: score === null ? '' : Math.round(score) >= gold ? 'gold' : Math.round(score) >= silver ? 'silver' : 'bronze' }
+}
+// Shown like the overall score on a player card.
 function overallScore(end = selected) {
   const span = n => rows.filter(r => r.day > end - n && r.day <= end)
-  const quarter = span(90), score = mean(quarter, 'rating'), whole = value => value === null ? '—' : Math.round(value)
+  const { quarter, score, silver, gold, tier } = overall(end), whole = value => value === null ? '—' : Math.round(value)
   // A day has a rating once all 48 slots are logged. Until then the card shows the last rated day, under its own date.
   const rated = rows.findLast(r => r.day <= end), day = !rated || rated.day === end ? 'This day' : ledger.fmt(rated.day).replace(/ \d{4}$/, '')
-  // The colour follows the overall rating as shown, so a card that says 60 has the colour of 60.
-  const [silver, gold] = settings.rules.overall, tier = score === null ? '' : whole(score) >= gold ? 'gold' : whole(score) >= silver ? 'silver' : 'bronze'
   return `<div class="pg-overall ${tier}" id="pgOverall" title="Colour of the overall rating: bronze below ${silver}, silver from ${silver}, gold from ${gold}">
   <div class="pg-ovr"><strong>${whole(score)}</strong><small>Overall</small></div>
   <div><b>Daily rating</b><small>${quarter.length ? '90-day average · ' + quarter.length + ' complete' : 'No complete days in the last 90'}</small>
@@ -429,8 +434,8 @@ function share() {
   const score = quarter.length ? Math.round(mean(quarter, 'rating')) : null, [silver, gold] = settings.rules.overall
   const data = { score, silver, gold, tier: score === null ? '' : score >= gold ? 'gold' : score >= silver ? 'silver' : 'bronze', days: full.length, streak: streakOf(undefined, today).longest, character: null, rank: 0, level: null }
   if (!settings.plain) {
-    const { total } = experience(full, today), { level, base, next, xpLeft } = levelFor(total, full.length), { rank, shown = rank, provisional = false } = rankNow()
-    Object.assign(data, { character: { look: settings, pins: medals(full, today).pins }, rank: shown, provisional, level, xp: total, xpLeft, progress: Math.max(0, Math.min(1, (total - base) / (next - base))) })
+    const { total } = experience(full, today), { level, base, next } = levelFor(total, full.length), { rank, shown = rank, provisional = false } = rankNow()
+    Object.assign(data, { character: { look: settings, pins: medals(full, today).pins }, rank: shown, provisional, level, progress: Math.max(0, Math.min(1, (total - base) / (next - base))) })
   }
   loadShare().then(() => window.lifeShare.open(data), () => show('No connection', '<p>No connection. Check your internet and try again.</p>'))
 }
@@ -777,8 +782,9 @@ function showGoals(row) {
 function showExperience(end) {
   const history = rows.filter(r => r.day <= end), xp = experience(history, end)
   const recent = recentXp(xp.total, end).map(r => r.label + ' · +' + number(r.gain) + ' XP').join('<br>')
-  show('Experience points', `<p>Through ${ledger.fmt(end)}</p><p>${recent}</p><p>${number(history.length)} complete logs × 50 XP<br>${number(xp.disciplineDays)} complete discipline entries × 20 XP<br>Discipline points (J.R. + Focus + N.R.) · ${number(xp.points)} XP<br>Daily reviews and goal checks · ${number(xp.reviews)} XP</p>
-  <p>Logging all 48 slots also earns the 20 XP daily review. Checking goals earns 10 XP once per complete day. Each discipline point is 1 XP, on top of the 100 XP a day can earn. Ratings, challenges and badges do not change XP. Selecting a past date shows your level at that point.</p>`)
+  show('Experience points', `<p>Through ${ledger.fmt(end)}</p><p>${recent}</p><p>${number(history.length)} complete logs × 50 XP<br>${number(xp.disciplineDays)} complete discipline entries × 20 XP<br>Discipline points (J.R. + Focus + N.R.) · ${number(xp.points)} XP<br>Daily reviews and goal checks · ${number(xp.reviews)} XP<br>Finished in My list: ${number(xp.done.count)} · ${number(xp.done.xp)} XP</p>
+  <p>Logging all 48 slots also earns the 20 XP daily review. Checking goals earns 10 XP once per complete day. Each discipline point is 1 XP, on top of the 100 XP a day can earn. Ratings, challenges and badges do not change XP. Selecting a past date shows your level at that point.</p>
+  <p>Finishing something in Resources, My list: 100 XP for a book, course or certification and 20 XP for a podcast or film. Each counts once, and at most 200 XP a day.</p>`)
 }
 
 // ---------- page ----------
