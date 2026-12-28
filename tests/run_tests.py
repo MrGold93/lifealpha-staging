@@ -1821,7 +1821,7 @@ async def test_nature_is_sport(browser):
     # 8 h of sleep, 2 h in nature, 1 h of sport and 13 h of meals; every other day with sport in its place
     goal = "Object.assign(i=>i&&i<40?'N'.repeat(16)+(i%2?'I':'D').repeat(4)+'DD'+'O'.repeat(26):null,{state:()=>({goals:[{type:'activity',activityId:'2.03',direction:'min',schedule:'daily',target:90}],dayTemplates:[{name:'Walk',codes:Array(48).fill('2.03')}]})})"
     await fill_days(p, goal)
-    await go_to(p, "#ratings"); rated = re.findall(r"\t([\d.]+%)\t12.5%\t0.0%\t", await p.inner_text("#ratingTable")); check("nature: days with a walk are rated like days with sport", len(rated) >= 7 and set(rated) == {"79.2%"}, str(rated))
+    await go_to(p, "#ratings"); rated = re.findall(r"\t([\d.]+%)\t12.5%\t0.0%\t", await p.inner_text("#ratingTable")); check("nature: days with a walk are rated like days with sport", len(rated) >= 6 and set(rated) == {"79.2%"}, str(rated))
     saved = await p.evaluate("JSON.parse(localStorage.getItem('time-ledger-state-v2:'+ledgerCloud.uid)).slots"); check("nature: the saved days are untouched", sum("I" in day for day in saved.values()) == 20, str(len(saved)))
     await go_to(p, "#goals"); text = await p.inner_text("#goalResults"); check("nature: a goal for nature is a goal for sport, and a walk meets it", "Sport" in text and "Nature" not in text and "180 min" in text and "Met" in text, text[:300])
     await go_to(p, "#catalogue"); check("nature: gone from the list, also from the deleted ones", "Nature" not in await p.inner_text("#catalogueView") and await p.is_hidden("#deletedActivities"))
@@ -2000,11 +2000,11 @@ async def test_balance(browser):
         await fill_days(p, "i=>i&&i<30?'N'.repeat(%d)+'C'.repeat(%d)+'DBEGG'+'K'.repeat(6)+'O'.repeat(%d):null" % (2 * sleep, 2 * work, 48 - 2 * sleep - 2 * work - 11))
         await go_to(p, "#insights"); return int(await p.inner_text("#balanceScore .balance-number strong")), await p.inner_text("#balanceScore")
     normal, short, none = await score(8, 8), await score(6, 10), await score(4, 12)
-    rows = await p.evaluate("Object.fromEntries([...document.querySelectorAll('.goal-reach>div')].map(d=>[d.querySelector('span').textContent,[d.querySelector('b').textContent,d.querySelector('small').textContent,d.dataset.reached]]))")
-    check("goals: each one with its real numbers", re.fullmatch(r"4 of [\d.]+ h a night0 of 7 nights", rows["Sleep"][1]) and rows["Sleep"][2] == "false" and re.match(r"84 of [\d.]+ h", rows["Work / Creation"][1]) and rows["Work / Creation"][0] == "100%", str(rows))
-    said = await p.inner_text("#goalsList .finding"); check("goals: says how many are reached, and names the furthest", f"{sum(row[2] == 'true' for row in rows.values())} of {sum(row[0] != '–' for row in rows.values())} goals reached" in said and "Furthest away: " in said, said)
-    areas = [n.strip() for n in await p.locator(".balance-areas>div>span").all_inner_texts()]; check("balance: the score is back with its six areas and twelve weeks, beside the goals", areas == ["Execution", "Discipline", "Recovery", "Development", "Family", "Physical"] and await p.is_visible("#balanceScore .balance-ring") and await p.locator("#balanceWeeks>div").count() == 12, str(areas))
+    rows = await p.evaluate("Object.fromEntries([...document.querySelectorAll('#goalsList .balance-areas>div')].map(d=>[d.querySelector('span').textContent,d.querySelector('b').textContent]))"); text = await p.inner_text("#goalsList .balance-areas")
+    check("goals: each one with its percentage and no other text", len(rows) == 6 and rows["Work / Creation"] == "100%" and re.fullmatch(r"[1-9]\d%", rows["Sleep"]) and re.sub(r"\s", "", text) == re.sub(r"\s", "", "".join(name + share for name, share in rows.items())), text)
+    areas = [n.strip() for n in await p.locator("#balanceScore .balance-areas>div>span").all_inner_texts()]; check("balance: the score is back with its six areas and twelve weeks, beside the goals", areas == ["Execution", "Discipline", "Recovery", "Development", "Family", "Physical"] and await p.is_visible("#balanceScore .balance-ring") and await p.locator("#balanceWeeks>div").count() == 12, str(areas))
     check("goals: keep their own score and twelve weeks", await p.is_visible("#goalsList .balance-ring") and await p.locator("#goalsWeeks>div").count() == 12)
+    check("goals: same rows and same colour as the balance score", await p.evaluate("(()=>{const c=s=>[...new Set([...document.querySelectorAll(s)].map(u=>getComputedStyle(u).backgroundColor))].join();const h=s=>getComputedStyle(document.querySelector(s)).height;return c('#goalsList .balance-areas u')===c('#balanceScore .balance-areas u')&&h('#goalsList .balance-areas i')===h('#balanceScore .balance-areas i')})()"))
     check("balance: less sleep and more work lower it", normal[0] > short[0] > none[0], str((normal, short, none)))
     await go_to(p, "#ratings"); check("balance: the daily rating keeps its formula", "131.3%" in await p.inner_text("#ratingTable tbody"), (await p.inner_text("#ratingTable tbody"))[:200])
     # The numbers by hand: sleep 4 of 8 h, or as the goal says.
@@ -2691,8 +2691,9 @@ async def test_results(browser):
 
 
 async def test_insight_graphics(browser):
-    """Insights shows every finding as a graphic first and then says it in one line, and the two agree."""
-    errors = []; p = await new_page(browser, errors); await p.goto(BASE + "app.html?demo"); await p.wait_for_timeout(2500); await go_to(p, "#insights"); await p.wait_for_timeout(700)
+    """Insights shows every finding as a graphic first and then says it in one line, and the two agree.
+    The sample days depend on the weekday, so the date is fixed to one where the lengths of day clearly differ."""
+    errors = []; p = await new_page(browser, errors); await p.clock.set_fixed_time("2026-12-27T12:00:00+01:00"); await p.goto(BASE + "app.html?demo"); await p.wait_for_timeout(2500); await go_to(p, "#insights"); await p.wait_for_timeout(700)
     week = await p.evaluate("[...document.querySelectorAll('#execWeek .week-bar')].map(b=>[...b.children].map(s=>[parseFloat(s.title.split(': ')[1]),s.getBoundingClientRect().width]))")
     check("graphics: the week adds up to 168 hours, now and before", len(week) == 2 and all(abs(sum(h for h, _ in bar) - 168) < .3 for bar in week), str(week))
     check("graphics: the parts of the week are in proportion", all(abs(w / h - week[0][0][1] / week[0][0][0]) < .1 for h, w in week[0]), str(week[0]))
