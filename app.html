@@ -270,6 +270,10 @@
       </dl>
       <div class="buttons"><button class="btn" type="button" id="profileBackup">Download backup</button><button class="btn" type="button" id="showRestore" aria-expanded="false" aria-controls="restoreList">Go back to an earlier copy</button></div>
       <div id="restoreBox" hidden><p class="small" id="restoreNote" role="status"></p><ul id="restoreList"></ul></div>
+      <details id="missingHelp" style="margin-top:14px"><summary>Something is missing or wrong?</summary><ol>
+        <li>If a bar on top says that two devices changed the same thing, press Compare and choose the right answer.</li>
+        <li>Open Go back to an earlier copy. There is one from every week, for four weeks, and one from before each import.</li>
+        <li>Still not right? <a href="#helpForm" id="missingTell">Tell us</a> what happened, on which day and on which device. Leave out what you logged.</li></ol></details>
     </section>
     <section class="card" id="helpCard">
       <h2>Help improve LifeAlpha</h2>
@@ -410,7 +414,7 @@
     </section>
     <section class="exec-block" data-in="summary" id="balanceBlock" aria-labelledby="balanceTitle" hidden>
       <h2 id="balanceTitle">Balance score <span class="small">against your goals · more than a goal adds nothing</span></h2>
-      <div class="balance-top" id="balanceScore"></div><div class="week-columns" id="balanceWeeks" role="img"></div>
+      <div class="balance-top" id="balanceScore"></div><p class="small" id="balanceCover" style="margin-bottom:14px" hidden></p><div class="week-columns" id="balanceWeeks" role="img"></div>
       <details class="balance-more"><summary>What counts how much</summary><p class="small">Unlike the daily rating, sleep counts for you here, up to your goal. Parts without data don't count, and the others share their weight.</p>
       <form id="balanceForm"><div id="balanceWeights" class="balance-weights"></div><div class="buttons"><button class="btn primary" type="submit">Save weights</button><button class="btn" type="button" id="balanceUsual">Usual weights</button><span class="small" id="balanceStatus" role="status"></span></div></form></details>
     </section>
@@ -596,7 +600,7 @@
   <p>Links show what goes together, not what causes what. More reading on better days can also mean that calm days leave time to read. Change one thing for a few weeks and compare to find out.</p>
   <div class="dialog-footer"><button class="btn primary" type="button" id="closeHow">Close</button></div></div></dialog>
 <dialog id="conflictDialog" aria-labelledby="conflictTitle"><div class="dialog-inner"><h2 id="conflictTitle" tabindex="-1" autofocus>Which one is right?</h2>
-  <p class="small">Both answers were kept. The marked one counts now.</p><ul id="conflictList" class="conflicts"></ul>
+  <p class="small">Both answers were kept. The marked one counts now.</p><ul id="conflictList" class="conflicts"></ul><p class="small" id="conflictMore" role="status"></p>
   <div class="dialog-footer"><button class="btn" type="button" id="conflictLater">Later</button><button class="btn primary" type="button" id="conflictAll">Keep all marked</button></div></div></dialog>
 <dialog id="deleteDialog" aria-labelledby="deleteTitle"><form class="dialog-inner profile-form" id="deleteForm"><h2 id="deleteTitle">Delete your account?</h2>
   <p>All your logged days are deleted from every device. This can't be undone.</p>

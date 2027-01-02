@@ -1862,6 +1862,13 @@ async def test_public_pages(browser):
     r = await fill("focus", hours=8, meetings=2, breaks=12, back=10); check("tools: focus", "4 hours of focus" in r and "1 h a day, or 5 h a week" in r, r)
     r = await fill("balance", sleep=8, work=55, commute=5, duties=12); check("tools: balance", "40 hours for yourself" in r and "55 hours or more" in r, r)
     r = await fill("assessment", sleep=7, sport=150, work=40, people=10, learning=3, screens=5); check("tools: the assessment names one start", "88 of 100" in r and "Start here: Screens" in r, r)
+    # Known answers at the edges: a week has 168 hours, a day 24, and nobody saves more than they use.
+    r = await fill("assessment", sleep=14, work=120, screens=2); check("tools: 218 hours of sleep and work get no score", "of 100" not in r and "220.5 of 168 hours" in r, r)
+    r = await fill("assessment", sleep=14, work=10, screens=12); check("tools: 26 hours a day get no score", "of 100" not in r and "24 hours a day" in r, r)
+    r = await fill("assessment", sleep=7, work=116.5, screens=0); check("tools: a week that is exactly full gets one", "of 100" in r, r)
+    r = await fill("screens", hours=1, less=120); check("tools: no more hours back than there are", "365 hours a year" in r and "365 hours back" in r and "60 minutes less" in r and "You can’t save more" in r, r)
+    r = await fill("screens", hours=1, less=60); check("tools: all of it can be saved", "365 hours back" in r and "You can’t save more" not in r, r)
+    r = await fill("focus", hours=4, meetings=6); check("tools: meetings longer than the day give no answer", "hours of focus" not in r and "Check these two" in r, r)
     r = await fill("assessment", screens=99); check("tools: an impossible number gives no answer", "Fill in every field" in r, r)
     check("tools: nothing that is typed is sent", not [s for s in sent if not s.startswith("GET " + BASE)] and not await p.evaluate("Object.keys(localStorage).filter(k=>k!=='lifealpha-analytics').length"), str(sent))
     for name in ("tools", "guides", "features", "pricing", "professionals", "entrepreneurs", "templates", *TOOL_PAGES):
@@ -1871,6 +1878,7 @@ async def test_public_pages(browser):
             if not await p.evaluate("u=>fetch(u).then(r=>r.ok)", link): broken.append(link)
         anchors = await p.evaluate("[...document.querySelectorAll('a[href^=\"#\"]')].filter(a=>!document.querySelector(a.hash)).length")
         check(f"public pages: {name} fits a phone and has no broken link", not broken and not anchors and await p.evaluate("document.documentElement.scrollWidth-innerWidth") <= 1 and await p.locator("h1").count() == 1, str(broken))
+    await p.goto(BASE + "guides"); told = await p.locator(".journey").all_inner_texts(); check("guide: three examples from a number to a change, marked as made up", len(told) == 3 and all("The one change" in t and "Two weeks later" in t for t in told) and "Made-up people and numbers" in await p.inner_text("main") and "No clear difference" in told[2], str(told))
     await p.goto(BASE + ""); check("home: pictures of the real app, and the way to the tools", await p.locator("#features .shot img").count() == 3 and await p.evaluate("document.documentElement.scrollWidth-innerWidth") <= 1 and await p.locator("a[href='/tools']").count() >= 1)
     check("no page errors (public pages)", not errors, "; ".join(errors))
 
@@ -2281,6 +2289,10 @@ async def test_balance(browser):
     sums = await p.evaluate("""()=>{const row=day=>({day,work:4,sleep:6,learning:.5,reading:.5,family:1,sport:1,discipline:100}),facts={goal:k=>({workCreation:56,learning:7,reading:7,family:14,sport:7}[k]),sleepGoal:()=>8,disciplineGoal:()=>200,energy:()=>null,result:()=>null,dayOff:()=>false};
       const rows=[1,2,3,4,5,6,7].map(row),w=lifeBalance.week(facts,rows,7);return [w,lifeBalance.total(w,null),lifeBalance.total(w,{execution:0,discipline:0,recovery:1,development:0,family:0,physical:0}),lifeBalance.week(facts,rows.slice(0,3),7)]}""")
     check("balance: equals the sum by hand", sums[0] == {"execution": .5, "discipline": .5, "recovery": .75, "development": .5, "family": .5, "physical": 1} and abs(sums[1] - 60) < 1e-9 and abs(sums[2] - 75) < 1e-9 and sums[3] is None, str(sums))
+    cover = await p.evaluate("""()=>{const few={execution:null,discipline:null,recovery:1,development:null,family:null,physical:null},only={execution:0,discipline:0,recovery:1,development:0,family:0,physical:0},c=(s,w)=>lifeBalance.coverage(s,w);return [lifeBalance.total(few,null),c(few,null),c({...few,execution:1},only),c(null,null).known]}""")
+    check("balance: 100 from one area says that five are missing", cover[0] == 100 and cover[1]["known"] == 1 and cover[1]["of"] == 6 and cover[1]["missing"][0] == "Execution" and cover[2] == {"of": 1, "known": 1, "missing": []} and cover[3] == 0, str(cover))
+    await go_to(p, "#insights"); note = await p.evaluate("[document.getElementById('balanceCover').hidden,document.getElementById('balanceCover').innerText]")
+    shown = await p.locator("#balanceScore .balance-areas b").all_inner_texts(); check("balance: provisional exactly while an area has no data", note[0] == ("–" not in shown) and (note[0] or "Provisional" in note[1]), f"{note} {shown}")
     felt = await p.evaluate("""()=>{const facts={goal:()=>14,sleepGoal:()=>8,disciplineGoal:()=>200,energy:()=>5,result:()=>4,dayOff:()=>false};
       const w=lifeBalance.week(facts,[1,2,3,4,5,6,7].map(day=>({day,work:1,sleep:4,learning:0,reading:0,family:0,sport:0,discipline:null})),7);return [w.execution,w.recovery]}""")
     check("balance: what got done and the morning energy count too", felt == [.75, .75], str(felt))
@@ -2889,6 +2901,19 @@ async def test_same_rank(browser):
     check("no page errors (rank)", not errors, "; ".join(errors)); await p.close()
 
 
+async def test_new_year(browser):
+    """In January the views of a year start with the year before, until the new one has 28 full days."""
+    errors = []; p = await new_page(browser, errors); await p.clock.set_fixed_time(datetime.datetime(2027, 1, 3, 12, 0)); await sign_up(p, "new-year@example.com")
+    years = await p.evaluate("""()=>{const day=(y,n)=>Date.UTC(y,0,1)/864e5+n,list=(y,n)=>Array.from({length:n},(_,i)=>day(y,i)),f=lifeCalculations.usualYear;return [f([...list(2026,300),...list(2027,2)]),f([...list(2026,300),...list(2027,28)]),f(list(2027,2)),f([...list(2026,5),...list(2027,2)]),f([])]}""")
+    check("new year: the newest year with 28 full days, or the newest", years == [2026, 2027, 2027, 2027, None], str(years))
+    await fill_days(p, "i=>i&&i<200?'N'.repeat(16)+'C'.repeat(16)+'K'.repeat(16):null"); await go_to(p, "#ratings")
+    check("new year: average by weekday starts with 2026 and says why", await p.input_value("#weekdayScope") == "2026" and "2027 has 2 full days so far, so 2026 is shown." in await p.text_content("#weekdayNote"), await p.text_content("#weekdayNote"))
+    await p.evaluate("()=>{const s=document.getElementById('weekdayScope');s.value='2027';s.dispatchEvent(new Event('change'))}"); check("new year: the own choice stays", await p.input_value("#weekdayScope") == "2027" and "so far" not in await p.text_content("#weekdayNote"))
+    await go_to(p, "#breakdown"); await p.click("[data-tab=year]"); check("new year: Year in review starts with 2026", await p.input_value("#progressYears") == "2026" and "2026 in review" in await p.inner_text("#pgYear") and "year=" not in p.url, p.url)
+    await p.select_option("#progressYears", "2027"); await p.wait_for_timeout(300); check("new year: 2027 can be chosen and is in the address", "2 complete days" in await p.inner_text("#pgYear") and "year=2027" in p.url, p.url)
+    check("no page errors (new year)", not errors, "; ".join(errors))
+
+
 async def test_year_end_card(browser):
     """Year in review shows the character card as the Dashboard shows it for the last day of that year."""
     errors = []; p = await new_page(browser, errors); await p.clock.set_fixed_time(datetime.datetime(2026, 12, 28, 12, 0)); await sign_up(p, "year-end@example.com")   # on 1 January the last day of last year is also the newest one
@@ -2955,6 +2980,8 @@ async def test_restore(browser):
     await fill_days(p, "i=>i>0&&i<21?'N'.repeat(16)+'C'.repeat(32):null"); await p.wait_for_timeout(3000); await p.reload(); await p.wait_for_timeout(2000)
     check("restore: one copy a week", len(await stored()) == 1, str(await stored())); await p.reload(); await p.wait_for_timeout(1500); check("restore: not one for every visit", len(await stored()) == 1)
     await fill_days(p, "i=>i===1?'N'.repeat(16)+'C'.repeat(32):null"); await p.wait_for_timeout(3000); await go_to(p, "#profile"); check("restore: the days are gone", await full() == "1", await full())
+    await p.click("#missingHelp summary"); check("restore: three steps for missing entries", await p.locator("#missingHelp li").count() == 3 and await p.is_visible("#missingTell"))
+    await p.click("#missingTell"); check("restore: the last one leads to the field for it", await p.evaluate("document.activeElement.name") == "text")
     await p.click("#showRestore"); await p.wait_for_timeout(400); check("restore: Profile lists the copy", "20 full days" in await p.inner_text("#restoreList"), await p.inner_text("#restoreList"))
     await p.click("#restoreList .btn"); check("restore: asks once more first", await full() == "1" and "Replace" in await p.inner_text("#restoreList .btn"))
     await p.click("#restoreList .btn"); await p.wait_for_timeout(3000); await go_to(p, "#profile"); check("restore: everything is back", await full() == "20", await full())
@@ -3793,12 +3820,20 @@ async def test_both_answers(browser):
       for(let k=0;k<200;k++){const text=()=>[...Array(48)].map(()=>L[rnd(9)]).join(''),edit=s=>[...s].map(c=>rnd(4)?c:L[rnd(9)]).join(''),b=text(),m=edit(b),t=edit(b),e=()=>[rnd(5)+1,rnd(5)+1],be=e(),me=e(),te=e();
         const r=mergeLedgers.merge({slots:{9:b},energy:{9:be}},{slots:{9:m},energy:{9:me}},{slots:{9:t},energy:{9:te}},o),s=r.slots[9]??'-'.repeat(48),c=r.conflicts??[];
         for(let i=0;i<48;i++){const at=c.find(x=>x.field==='slots'&&i>=x.from&&i<x.to);if(at)seen++;
-          if(m[i]!==b[i]&&s[i]!==m[i])lost++;if(t[i]!==b[i]&&t[i]!=='-'&&s[i]!==t[i]&&at?.other!==t[i])lost++;if(at&&(at.kept!==m[i]||m[i]===t[i]))lost++}
+          if(m[i]!==b[i]&&s[i]!==m[i])lost++;if(t[i]!==b[i]&&s[i]!==t[i]&&at?.other!==t[i])lost++;if(at&&(at.kept!==m[i]||m[i]===t[i]))lost++}
         for(const i of [0,1])if(te[i]!==be[i]&&r.energy[9][i]!==te[i]&&!c.some(x=>x.field==='energy'&&x.i===i&&x.other===te[i]))lost++}
       return {lost,seen}}""")
     check("both answers: nothing is lost in 200 pairs of changes", lost["lost"] == 0 and lost["seen"] > 200, str(lost))
     later = await p.evaluate("""()=>{const o={activities:[{code:'1.01'}],slots:{}},c={field:'results',key:'5',kept:1,other:3},s=x=>({slots:{},...x}),m=(b,x,y)=>mergeLedgers.merge(s(b),s(x),s(y),o).conflicts?.length??0;
       return [m({},{},{conflicts:[c]}),m({conflicts:[c]},{},{conflicts:[c]}),m({conflicts:[c]},{conflicts:[c]},{conflicts:[c]})]}""")
+    # What one device clears while the other changes it is a question too, and no question is thrown away.
+    cleared = await p.evaluate("""()=>{const o={activities:[...'AB'].map((c,i)=>({code:'1.0'+(i+1)})),slots:{}},e='-'.repeat(48),s=x=>({slots:{},...x}),run=(b,m,t)=>mergeLedgers.merge(s(b),s(m),s(t),o),pair=r=>(r.conflicts??[]).map(c=>[c.kept,c.other]);
+      const at=(letter,rest='A')=>({slots:{9:letter.repeat(2)+rest.repeat(46)}}),many=Array.from({length:450},(_,i)=>({field:'results',key:String(i),kept:1,other:2}));
+      return {slot:pair(run(at('A'),at('B'),at('-'))),mine:pair(run(at('A'),at('-'),at('B'))),both:pair(run(at('A'),at('-'),at('-'))),result:pair(run({results:{5:1}},{results:{5:3}},{results:{}})),energy:pair(run({energy:{5:[1,null]}},{energy:{5:[2,null]}},{energy:{}})),gone:run({energy:{5:[1,null]}},{energy:{5:[1,null]}},{energy:{}}).energy??{},
+        review:pair(run({reviews:{w5:{proud:'a'}}},{reviews:{w5:{proud:'b'}}},{reviews:{w5:{}}})),many:run({},{conflicts:many.slice(0,300)},{conflicts:many.slice(300)}).conflicts.length}}""")
+    check("both answers: a cleared answer is one of the two", cleared["slot"] == [["B", "-"]] and cleared["mine"] == [["-", "B"]] and cleared["both"] == [] and cleared["result"] == [[3, None]] and cleared["energy"] == [[2, None]] and cleared["review"] == [["b", None]], str(cleared))
+    check("both answers: what only one device cleared stays cleared", "5" not in cleared["gone"], str(cleared["gone"]))
+    check("both answers: all 450 questions wait", cleared["many"] == 450, str(cleared["many"]))
     check("both answers: a question reaches the other device, and stays answered once it is", later == [1, 0, 1], str(later))
     day = await p.evaluate("Math.floor((Date.now()-new Date().getTimezoneOffset()*6e4)/864e5)-1")
     await p.evaluate("""day=>{const key='time-ledger-state-v2:'+ledgerCloud.uid,s=JSON.parse(localStorage.getItem(key));s.conflicts=[{field:'slots',key:String(day),from:20,to:22,kept:'N',other:'C'},{field:'energy',key:String(day),i:0,kept:2,other:4}];s.savedAt=Date.now()+1e6;localStorage.setItem(key,JSON.stringify(s))}""", day)
@@ -3807,6 +3842,13 @@ async def test_both_answers(browser):
     await p.click("#conflictList li:first-child .btn:not(.primary)"); await p.wait_for_timeout(200)
     await p.click("#conflictAll"); await p.wait_for_timeout(3000); state = await p.evaluate("JSON.parse(localStorage.getItem('time-ledger-state-v2:'+ledgerCloud.uid))")
     check("both answers: one tap takes the other one, and the question is gone", state["slots"][str(day)][19:23] == "NCCN" and "conflicts" not in state and not await p.is_visible("#conflictBar"), str(state["slots"]))
+    # A cleared half hour and a cleared answer can be taken, also after a reload, and more than fifty come in two rounds.
+    await p.evaluate("""day=>{const key='time-ledger-state-v2:'+ledgerCloud.uid,s=JSON.parse(localStorage.getItem(key));s.results={[day]:3};s.conflicts=[{field:'slots',key:String(day),from:0,to:2,kept:'N',other:'-'},{field:'results',key:String(day),kept:3,other:null},...Array.from({length:60},(_,i)=>({field:'energy',key:String(day-i),i:0,kept:2,other:4}))];s.savedAt=Date.now()+2e6;localStorage.setItem(key,JSON.stringify(s))}""", day)
+    await p.reload(); await until(p, "!document.querySelector('#conflictBar').hidden"); await p.click("#conflictOpen"); rows = p.locator("#conflictList li"); text = await rows.nth(0).inner_text() + await rows.nth(1).inner_text()
+    check("both answers: what was cleared says so", "Unassigned" in text and "Empty" in text and await rows.count() == 50 and "50 of 62" in await p.inner_text("#conflictMore"), text)
+    for _ in range(2): await p.click("#conflictList li:first-child .btn:not(.primary)"); await p.wait_for_timeout(200)
+    await p.click("#conflictAll"); await until(p, "document.querySelectorAll('#conflictList li').length===10"); await p.click("#conflictAll"); await until(p, "document.querySelector('#conflictBar').hidden")
+    state = await p.evaluate("JSON.parse(localStorage.getItem('time-ledger-state-v2:'+ledgerCloud.uid))"); check("both answers: taking a cleared one clears it", state["slots"][str(day)].startswith("--N") and str(day) not in state.get("results", {}), str(state["slots"]) + str(state.get("results")))
     check("no page errors (both answers)", not errors, "; ".join(errors))
 
 
@@ -4335,12 +4377,16 @@ async def test_key_figures(browser):
     # The plan by hand.
     plans = await p.evaluate("""()=>{const goals={sleep:56,workCreation:40,learning:7,reading:3.5,sport:7,family:14,screen:21},facts=(own,goal=goals)=>({goal:k=>goal[k]??null,date:d=>new Date(d*864e5),rows:()=>Array.from({length:30},(_,i)=>({day:20000+i,rating:100,sleep:8,work:6,learning:1,reading:.5,sport:1,family:2,screens:2.5,productive:8.5,...own}))});
       const m=(own,first,goal)=>lifePlan.make(facts(own,goal),20029,first),short=p=>[p.steps.map(s=>s.topic),p.more,p.screens,p.other];
-      return {all:short(m({})),sleep:short(m({sleep:6,work:4,sport:0})),chosen:m({sleep:6,sport:0},'sport').steps[0].topic,over:short(m({screens:6})),small:short(m({work:5.65})),none:short(m({sleep:6,work:3,sport:0,family:0,screens:0,productive:20})),few:lifePlan.make({...facts({}),rows:()=>[]},20029)}}""")
+      return {all:short(m({})),sleep:short(m({sleep:6,work:4,sport:0})),chosen:m({sleep:6,sport:0},'sport').steps[0].topic,over:short(m({screens:6})),small:short(m({work:5.65})),none:short(m({sleep:6,work:3,sport:0,family:0,screens:0,productive:20})),few:lifePlan.make({...facts({}),rows:()=>[]},20029),
+        full:(p=>[...short(p),p.full])(m({work:4,sleep:8,sport:1,family:2,screens:0,productive:14})),tight:(p=>[...short(p),p.full])(m({work:4,screens:0,productive:13,sleep:8,family:2}))}}""")
     check("plan: nothing to do when every goal is reached", plans["all"] == [[], 0, 0, 0], str(plans["all"]))
     check("plan: sleep comes first, and the time comes from screens", plans["sleep"][0][0] == "sleep" and len(plans["sleep"][0]) == 3 and plans["sleep"][1:] == [10.5, 7, 3.5], str(plans["sleep"]))
     check("plan: the goal of the weekly review leads", plans["chosen"] == "sport", str(plans["chosen"]))
     check("plan: screens over their limit are a step, a few minutes are none", plans["over"][0] == ["screens"] and plans["small"][0] == [], str(plans))
     check("plan: only what fits into the week, and never without days", len(plans["none"][0]) == 1 and plans["few"] is None, str(plans["none"]))
+    check("plan: a full week gets a step, but no hours on top", plans["full"] == [["work"], 0, 0, 0, True], str(plans["full"]))
+    check("plan: with little room the first step gets smaller", plans["tight"] == [["work"], 1.5, 0, 1.5, False], str(plans["tight"]))
+    check("figures: the step says where its time comes from", await p.locator(".today-time").count() == 1 and "more a week fits" in await p.inner_text(".today-time"), await p.inner_text(".today-step"))
     for width in (390, 1300):
         await p.set_viewport_size({"width": width, "height": 844}); await p.wait_for_timeout(200)
         check(f"figures: fit at {width} px", await p.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1 and await p.evaluate("[...document.querySelectorAll('.figure')].every(n=>n.scrollWidth<=n.clientWidth+1)"))
