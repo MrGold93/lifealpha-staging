@@ -2436,6 +2436,44 @@ async def test_faster_logging(browser):
 
 
 
+async def test_entry_shortcuts(browser):
+    """One-tap activities, usual blocks that wait for a yes, any recent day, and undo and redo in several steps."""
+    errors = []; p = await new_page(browser, errors); await p.clock.set_fixed_time(datetime.datetime(2026, 12, 18, 14, 40)); await sign_up(p, "shortcuts@example.com")   # a Friday
+    base = (datetime.date(2026, 12, 18) - datetime.date(1970, 1, 1)).days
+    day = lambda back: p.evaluate("d=>JSON.parse(localStorage.getItem('time-ledger-state-v2:'+ledgerCloud.uid)).slots?.[d]??'-'.repeat(48)", str(base - back))
+    chip = lambda name: p.locator("#oftenUsed .btn", has_text=name); status = lambda: p.inner_text("#entryStatus")
+    async def close(): await p.evaluate("document.querySelectorAll('dialog[open]').forEach(d=>d.close())")
+    async def drag(a, b):
+        await p.evaluate("document.querySelector('#entrySlots').scrollIntoView({block:'center',behavior:'instant'})"); boxes = [await p.locator(f".slot[data-slot='{i}']").bounding_box() for i in (a, b)]; (x, y), (u, v) = [(k["x"] + k["width"] / 2, k["y"] + k["height"] / 2) for k in boxes]
+        await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(u, v, steps=3); await p.mouse.up()
+    await go_to(p, "#entry"); check("shortcuts: a new account has eight usual activities and no guesses", await p.locator("#oftenUsed .btn").count() == 8 and not await p.is_visible("#usualBlocks"))
+    await p.click("#entryPrev"); await chip("Work").click(); await drag(18, 21)
+    check("shortcuts: a pressed activity fills what is dragged, without the list", await day(1) == "-" * 18 + "CCCC" + "-" * 26 and not await p.locator("dialog[open]").count(), await day(1))
+    await p.click(".slot[data-slot='30']"); await chip("Sleep").click(); await drag(0, 11); await chip("Sleep").click(); await p.click(".slot[data-slot='40']")
+    check("shortcuts: pressed again, the list opens as before, with the usual ones first", await p.evaluate("document.querySelector('#activityDialog').open&&document.querySelector('#activityOptions h3').textContent==='Often used'") and (await day(1)).count("N") == 12, await day(1)); await p.click("#cancelActivity")
+    full = await day(1)
+    for _ in range(3): await p.click("#entryUndo")
+    check("shortcuts: three changes can be undone", await day(1) == "-" * 48 and await p.is_disabled("#entryUndo")); await p.click("#entryRedo"); check("shortcuts: and done again", (await day(1)).count("C") == 4 and "Redid" in await status(), await status())
+    await p.keyboard.press("Control+Shift+z"); await p.keyboard.press("Control+y"); check("shortcuts: with the keyboard too", await day(1) == full and await p.is_disabled("#entryRedo"), await day(1)); await p.keyboard.press("Control+z"); check("shortcuts: Ctrl+Z takes one back", (await day(1)).count("N") == 0)
+    await chip("Meals").click(); await p.click(".slot[data-slot='24']"); check("shortcuts: a new change ends what could be redone", await p.is_disabled("#entryRedo")); await p.keyboard.press("Escape"); check("shortcuts: Escape puts the activity down", await p.locator("#oftenUsed [aria-pressed=true]").count() == 0)
+    await until(p, "document.querySelector('#entrySync').dataset.state==='saved'")
+    # Five office days: what they share is offered, and only what is pressed is filled in.
+    await fill_days(p, "i=>i>1&&i<8?'N'.repeat(14)+'O'.repeat(2)+'C'.repeat(i%2?16:20)+'K'.repeat(i%2?16:12):null"); await go_to(p, "#entry"); await p.click("#entryToday"); await p.click("#entryPrev")
+    offered = await p.locator("#usualList .btn").all_inner_texts(); check("shortcuts: usual blocks are offered one by one", [" ".join(x.split()) for x in offered] == ["Sleep 00:00–07:00", "Meals 07:00–08:00", "Work 08:00–16:00", "Screen activity 18:00–24:00"], str(offered))
+    check("shortcuts: nothing is filled in by itself", await day(1) == "-" * 48); await p.locator("#usualList .btn", has_text="Work").click()
+    check("shortcuts: one press fills one block", await day(1) == "-" * 16 + "C" * 16 + "-" * 16 and await p.locator("#usualList .btn").count() == 3, await day(1))
+    days = await p.locator("#copyDay option").all_inner_texts(); check("shortcuts: any recent day can be copied", len(days) == 6 and days[1].startswith("Tuesday · 15 Dec 2026"), str(days))
+    await p.select_option("#copyDay", index=1); check("shortcuts: into the open times only", "-" not in await day(1) and (await day(1))[16:32] == "C" * 16 and "15 Dec 2026" in await status(), await day(1)); await close()
+    await p.click("#entryUndo"); check("shortcuts: undo takes the copy back and keeps the block", await day(1) == "-" * 16 + "C" * 16 + "-" * 16, await day(1)); await p.click("#entryToday"); check("shortcuts: today is offered only what has passed", all(t.split("–")[-1].strip() <= "14:30" for t in await p.locator("#usualList .btn").all_inner_texts()))
+    check("no page errors (shortcuts)", not errors, "; ".join(errors)); await p.context.close()
+    # A phone, a day from nothing: one tap for the activity, one hold and drag for its times.
+    p = await new_page(browser, errors, viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True); await p.clock.set_fixed_time(datetime.datetime(2026, 12, 18, 14, 40)); await sign_up(p, "thumb@example.com"); await go_to(p, "#entry"); await p.tap("#entryPrev")
+    await chip("Sleep").tap(); await p.tap(".slot[data-slot='2']"); await p.tap(".slot[data-slot='3']"); check("phone: with an activity pressed every tap fills", (await day(1))[:5] == "--NN-" and not await p.is_visible("#entryPicked"), await day(1))
+    await chip("Sleep").tap(); await p.tap(".slot[data-slot='5']"); await p.tap(".slot[data-slot='6']"); await chip("Work").tap(); check("phone: selected times take one tap", (await day(1))[:8] == "--NN-CC-" and await p.locator("#oftenUsed [aria-pressed=true]").count() == 0, await day(1))
+    await p.evaluate("document.querySelector('.slot[data-slot=\"11\"]').scrollIntoView({block:'center',behavior:'instant'})"); top = await p.evaluate("document.querySelector('.often-used').getBoundingClientRect().top"); check("phone: the activities stay in reach while scrolling, and the page fits", 0 <= top < 400 and await p.evaluate("document.documentElement.scrollWidth<=innerWidth"), str(top))
+    check("no page errors (shortcuts on a phone)", not errors, "; ".join(errors))
+
+
 async def test_easier(browser):
     """The phone menu, the three views, and cards and graphs without a mouse."""
     errors = []; p = await new_page(browser, errors, viewport={"width": 390, "height": 844}); await p.goto(BASE + "app.html?demo"); await p.wait_for_timeout(2500)
@@ -3043,6 +3081,32 @@ async def test_first_week(browser):
     await p.set_viewport_size({"width": 390, "height": 844}); await fill_days(p, "i=>i===1?'N'.repeat(16)+'C'.repeat(32):null"); await p.wait_for_timeout(300)
     check("phone: the first week fits", await p.is_visible("#firstWeek") and await p.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1)
     check("no page errors (first week)", not errors, "; ".join(errors))
+
+
+async def test_first_two_minutes(browser):
+    """Yesterday as an example day with its hours changed: a breakdown, a rating and a goal with a number, and nothing said about guessed times."""
+    errors = []; p = await new_page(browser, errors, viewport={"width": 390, "height": 844}); await p.clock.set_fixed_time(datetime.datetime(2026, 12, 18, 14, 40)); await sign_up(p, "minutes@example.com")
+    stored = lambda: p.evaluate("JSON.parse(localStorage.getItem('time-ledger-state-v2:'+ledgerCloud.uid)).slots?.['20804']??''"); text = lambda: p.inner_text("#firstWeek"); taps = 0
+    async def tap(selector, times=1):
+        nonlocal taps
+        for _ in range(times): await p.click("#firstWeek " + selector); taps += 1
+    sound = await p.evaluate("""()=>lifeFirstWeek.examples.map(([name,blocks])=>{const all=blocks.reduce((n,b)=>n+b[1],0),as=blocks.flatMap(([id,n])=>Array(n).fill(id)),counts={};for(const id of as)counts[id]=(counts[id]??0)+1
+      const same=lifeFirstWeek.arrange(blocks,counts).join()===as.join(),more={...counts,'3.01':counts['3.01']-3,'2.04':3},got=lifeFirstWeek.arrange(blocks,more);return all===48&&same&&got.length===48&&Object.entries(more).every(([id,n])=>got.filter(x=>x===id).length===n)})""")
+    check("two minutes: every example is a whole day, and changed hours stay exact", sound == [True] * 6, str(sound))
+    check("two minutes: an example can be chosen before a goal", await p.is_visible("[data-example='0']"))
+    await tap("[data-wish='3']"); await tap("[data-example='0']"); check("two minutes: the example fits on a phone", await p.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+    await tap("[data-more='1.03']", 2); check("two minutes: more than 24 hours can't be saved", await p.is_disabled("[data-fill]") and "1 h too much" in await text())
+    await tap("[data-less='3.01']", 4); check("two minutes: says what is still open", "1 h still open" in await text()); await tap("[data-more='1.05']", 2)
+    check("two minutes: nothing is saved before it is asked for", await stored() == ""); await tap("[data-fill]"); day = await stored()
+    check("two minutes: yesterday has the hours that were entered", len(day) == 48 and [day.count(c) for c in "CNE-"] == [17, 12, 3, 0], day)
+    said = await text(); check("two minutes: where the day went, a rating and a next step", "You slept 6 h" in said and re.search(r"Daily rating\s+\d+%", said) and re.search(r"Productive\s+10 h", said) and "Next:" in said and "NaN" not in said, said)
+    check("two minutes: nothing about times that are only a guess", "productive stretch was" not in said and "clock times are a guess" in said, said)
+    check("two minutes: the goal stands beside yesterday", "Yesterday: 1.5 h" in said and "At least 0.5 h" in said, said); await tap("[data-higher='1.05']", 3)
+    goal = await p.evaluate("JSON.parse(localStorage.getItem('time-ledger-state-v2:'+ledgerCloud.uid)).goals"); check("two minutes: its number is saved", len(goal) == 1 and goal[0]["target"] == 120 and "At least 2 h" in await text(), str(goal)); check("two minutes: about twenty taps are enough", taps <= 20, str(taps))
+    check("two minutes: the result fits on a phone", await p.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+    await tap("[data-again]"); check("two minutes: it can be entered again", await stored() == "" and await p.is_visible("[data-example='0']"))
+    await p.click("#firstWeek [data-log]"); await p.wait_for_timeout(300); await p.click(".slot[data-slot='20']"); await p.fill("#activitySearch", "Work"); await p.click("#activityOptions button"); await go_to(p, "#breakdown")
+    check("two minutes: logged times are never replaced by an example", not await p.is_visible("[data-example='0']") and "1 of 48" in await text(), await text()); check("no page errors (two minutes)", not errors, "; ".join(errors))
 
 
 async def test_restore(browser):
@@ -4495,6 +4559,20 @@ async def test_key_figures(browser):
     check("plan: the goal of the weekly review leads", plans["chosen"] == "sport", str(plans["chosen"]))
     check("plan: screens over their limit are a step, a few minutes are none", plans["over"][0] == ["screens"] and plans["small"][0] == [], str(plans))
     check("plan: only what fits into the week, and never without days", len(plans["none"][0]) == 1 and plans["few"] is None, str(plans["none"]))
+    # A full week: the step names what has to give way, and every choice adds up to 168 hours.
+    weeks = await p.evaluate("""()=>{const A=[['1.03','Work',1],['1.06','Creation',1],['3.01','Sleep',-1],['2.01','Family',1],['2.04','Gaming',-1],['2.05','Screen activity',-1],['2.06','Socialising',-1],['4.01','Meals',0],['4.02','Errands',0]].map(([id,name,p])=>({id,name,p}));
+      const make=(h,goal={workCreation:56})=>{const sum=Object.values(h).reduce((a,b)=>a+b,0);if(Math.abs(sum-24)>1e-9)throw new Error('a day of '+sum);const plan=lifePlan.make({activities:A,points:a=>a.p,goal:k=>goal[k]??null,date:d=>new Date(d*864e5),rows:()=>Array.from({length:30},(_,i)=>({day:20000+i,rating:100,h,sleep:h['3.01'],work:h['1.03'],learning:0,reading:0,sport:0,family:h['2.01'],screens:(h['2.04']??0)+(h['2.05']??0),productive:h['1.03']+h['2.01']}))},20029),g=plan.give;
+        return {more:g?.more,need:g?.need,stuck:g?.stuck,names:g?.options.map(o=>o.parts.map(p=>p.name).join('+')),sums:g?.options.map(o=>+(g.used+g.more-o.parts.reduce((s,p)=>s+p.now-p.after,0)).toFixed(6)),low:g?.options.flatMap(o=>o.parts.map(p=>p.after))}};
+      return {usual:make({'1.03':6,'3.01':8,'2.01':2,'2.05':2,'2.04':1,'2.06':3,'4.01':2}),split:make({'1.03':7.4,'3.01':9,'2.01':3,'2.05':.3,'2.04':.3,'4.01':4}),less:make({'1.03':6.8,'3.01':9,'2.01':4,'2.04':.2,'4.01':4}),stuck:make({'1.03':7,'3.01':9,'2.01':4,'4.01':4}),reached:make({'1.03':8,'3.01':8,'2.01':4,'4.01':4}).more??null}}""")
+    check("full week: names what could give way, screens and the largest first, and the week stays at 168 h", weeks["usual"]["names"] == ["Socialising", "Screen activity", "Gaming"] and weeks["usual"]["sums"] == [168] * 3 and weeks["usual"]["more"] == 3.5, str(weeks["usual"]))
+    check("full week: several small ones together, or a smaller step", weeks["split"]["names"] == ["Gaming+Screen activity"] and weeks["split"]["sums"] == [168] and weeks["less"]["more"] == 1 and weeks["less"]["sums"] == [168] and min(weeks["split"]["low"] + weeks["less"]["low"]) >= 0, str(weeks))
+    check("full week: never productive time, sleep, family or meals", weeks["stuck"]["stuck"] and weeks["stuck"]["names"] == [] and weeks["reached"] is None and not {n for w in ("usual", "split", "less") for o in weeks[w]["names"] for n in o.split("+")} & {"Work", "Sleep", "Family", "Meals"}, str(weeks))
+    await fill_days(p, "i=>i&&i<40?'N'.repeat(16)+'C'.repeat(6)+'K'.repeat(20)+'J'.repeat(6):null"); room = await p.inner_text("#todayRoom")
+    check("full week: the Dashboard asks, and nothing is chosen for the person", "Your 168 hours are full" in room and "What may give way?" in room and await p.locator("#todayRoom [aria-pressed=true]").count() == 0, room)
+    await p.click("#todayRoom .btn >> nth=0"); room = await p.inner_text("#todayRoom"); check("full week: the choice shows what it becomes", "stays at 168 h" in room and "→" in room and await p.locator("#todayRoom [aria-pressed=true]").count() == 1, room)
+    await until(p, "ledgerCloud.status().startsWith('Saved')", 8); await p.reload(); await until(p, "document.querySelector('#todayRoom')"); await p.evaluate("document.querySelectorAll('dialog[open]').forEach(d=>d.close())"); check("full week: the choice is kept, and can be taken back", await p.locator("#todayRoom [aria-pressed=true]").count() == 1)
+    await p.click("#todayRoom [aria-pressed=true]"); check("full week: taken back", await p.locator("#todayRoom [aria-pressed=true]").count() == 0)
+    await go_to(p, "#insights"); check("full week: Insights says so once, and leads to the choice", await p.is_visible("#execRoom")); await p.click("#execRoom a"); await until(p, "document.querySelector('#todayRoom')?.offsetHeight", 8)
     for width in (390, 1300):
         await p.set_viewport_size({"width": width, "height": 844}); await p.wait_for_timeout(200)
         check(f"figures: fit at {width} px", await p.evaluate("document.documentElement.scrollWidth-document.documentElement.clientWidth") <= 1 and await p.evaluate("[...document.querySelectorAll('.figure')].every(n=>n.scrollWidth<=n.clientWidth+1)"))
@@ -4523,6 +4601,101 @@ async def test_small_card(browser):
               return document.documentElement.scrollWidth<=innerWidth&&parts.flat().every(b=>b.left>=c.left+8&&b.right<=c.right-8&&b.bottom<=c.bottom-8)&&parts.slice(1).every((p,i)=>Math.min(...p.map(b=>b.left))>=Math.max(...parts[i].map(b=>b.right))-1)})()"""): bad.append(f"{language} {width}")
     check("small card: every word has its place on every screen in every language", not bad, str(bad))
     check("no page errors (small card)", not errors, "; ".join(errors))
+
+async def test_release_report(browser):
+    """A release counts as tested only when every group ran once, checked something and passed, and no job was skipped."""
+    sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "scripts")]; import release_report, release_check
+    groups = list(all_groups()); good = lambda: [{n: {"checks": 2, "failed": False, "repeated": False} for n in groups[i::4]} for i in range(4)]; jobs = ["success"] * 4
+    check("release: complete and passed is ready", release_report.judge(groups, good(), jobs) == [], str(release_report.judge(groups, good(), jobs)))
+    first = groups[0]; missing, twice, empty, failed = good(), good(), good(), good()
+    del missing[0][first]; twice[1][first] = twice[0][first]; empty[0][first]["checks"] = 0; failed[0][first]["failed"] = True
+    for name, parts, results in (("a group that did not run", missing, jobs), ("a group that ran twice", twice, jobs), ("a group without checks", empty, jobs), ("a failed group", failed, jobs), ("a part without an answer", good()[1:], jobs), ("a skipped job", good(), ["success", "success", "success", "skipped"]), ("a missing job", good(), ["success"])):
+        check(f"release: {name} stops it", release_report.judge(groups, parts, results))
+    check("release: a critical group that was removed stops it", release_report.judge([n for n in groups if n != "restore"], good(), jobs))
+    run = lambda name, end, at: {"name": name, "conclusion": end, "started_at": at}
+    check("release: only the newest answer of a job counts, and it has to be there", release_check.problems([run("End-to-end tests", "failure", "1"), run("End-to-end tests", "success", "2")]) == [] and release_check.problems([]) and release_check.problems([run("End-to-end tests", "success", "1"), run("Access rules", "skipped", "1")]))
+async def test_access_check(browser):
+    """Admin asks the database whether it follows the rules, touches nobody's data, and says what to do when they are older."""
+    errors = []; p = await new_page(browser, errors, permissions=["clipboard-read", "clipboard-write"]); await p.goto(BASE); await p.evaluate(f"window.__fakeGoogleEmail={json.dumps(ADMIN)}"); await p.click("#googleBtn"); await until(p, "window.ledgerCloud")
+    uid = await p.evaluate("ledgerCloud.uid"); await p.goto(BASE + "admin#access"); await until(p, "document.querySelector('#accessTab').offsetHeight"); await p.click("#accessCheck"); await until(p, "document.querySelectorAll('#accessRows .use-row').length===7")
+    check("access: the current rules pass", "All 7" in await p.inner_text("#accessNote") and not await p.is_visible("#accessCopy"), await p.inner_text("#accessTab"))
+    tried = await p.evaluate("__accessTried"); check("access: only the own account and one that does not exist are tried", all(t.split(" ")[1].split("/")[0] in (uid, "access-check-nobody") for t in tried), str(tried))
+    await p.evaluate("localStorage.setItem('fake:oldRules','1')"); await p.click("#accessCheck"); await p.wait_for_selector("#accessCopy", state="visible"); tried = await p.evaluate("__accessTried")
+    check("access: older rules are noticed, and what they let through is removed", "2 of 7" in await p.inner_text("#accessNote") and f"delete {uid}/private/access-check" in tried and f"update {uid}" in tried, await p.inner_text("#accessNote") + str(tried))
+    await p.click("#accessCopy"); await until(p, "document.querySelector('#accessFeedback').textContent"); check("access: the rules are copied", await p.evaluate("navigator.clipboard.readText()") == (ROOT / "firestore.rules").read_text(encoding="utf-8"), await p.inner_text("#accessFeedback"))
+    await p.set_viewport_size({"width": 360, "height": 740}); check("phone: the access check fits", await p.evaluate("document.documentElement.scrollWidth<=innerWidth")); check("no page errors (access)", not errors, "; ".join(errors))
+async def test_nothing_lost(browser):
+    """Every way in which saving can be interrupted, with two devices and two windows: no entry disappears without a question."""
+    errors = []; p = await by_year(browser, errors); await sign_up(p, "lost@example.com")
+    p.context.set_default_timeout(8000); uid = await p.evaluate("ledgerCloud.uid"); day = await p.evaluate("Math.floor((Date.now()-new Date().getTimezoneOffset()*6e4)/864e5)-1")
+    # Another window of the same browser, or with its own storage for the app: another device.
+    async def window(device=False):
+        q = await p.context.new_page(); q.on("pageerror", lambda e: errors.append(str(e)[:200])); q.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
+        if device: await q.add_init_script("""(()=>{const L=Storage.prototype,[get,set,del]=[L.getItem,L.setItem,L.removeItem],mine=k=>k.startsWith('time-ledger')?'device2:'+k:k;
+          L.getItem=function(k){return get.call(this,mine(k))};L.setItem=function(k,v){return set.call(this,mine(k),v)};L.removeItem=function(k){return del.call(this,mine(k))}})()""")
+        await open_app(q); return q
+    async def open_app(q):
+        await q.goto(BASE + "app/entry"); await until(q, "window.renderAnswers&&document.querySelector('.slot[data-slot=\"4\"]')", 8); await q.evaluate("document.querySelectorAll('dialog[open]').forEach(d=>d.close())"); await q.click("#entryPrev")
+    async def log(q, slot, name):
+        await q.bring_to_front(); await q.click(f".slot[data-slot='{slot}']"); await q.fill("#activitySearch", name); await q.click("#activityOptions button")
+    async def held(): return (await p.evaluate(HELD))
+    async def at(*slots): text = (await held())["slots"].get(str(day), "-" * 48); return "".join(text[i] for i in slots)
+    OFF = "['loadLedger','saveLedger'].forEach(k=>{const b=window.__ledgerFakeBackend;b['good_'+k]??=b[k];b[k]=async()=>{throw Object.assign(new Error('x'),{code:'unavailable'})}})"
+    ON = "['loadLedger','saveLedger'].forEach(k=>{const b=window.__ledgerFakeBackend;b[k]=b['good_'+k]})"
+    await open_app(p); q = await window(device=True)
+    # Two devices save at the same moment.
+    for page, slow in ((p, 300), (q, 700)): await page.evaluate("n=>{window.__slowSave=n}", slow)
+    await log(p, 4, "Work"); await log(q, 8, "Sport"); await asyncio.gather(p.evaluate("ledgerCloud.flush()"), q.evaluate("ledgerCloud.flush()"))
+    check("nothing lost: two devices save at the same moment", await at(4, 8) == "CD", await at(4, 8))
+    for page in (p, q): await page.evaluate("window.__slowSave=0")
+    await log(p, 5, "Work"); await p.evaluate("ledgerCloud.flush()"); check("nothing lost: the next save takes nothing away", await at(4, 5, 8) == "CCD", await at(4, 5, 8))
+    # The save arrives, its answer does not. Then the same half hour changes again: no question about one's own entry.
+    await p.evaluate("(()=>{const b=window.__ledgerFakeBackend;b.good=b.saveLedger;b.saveLedger=async function(...a){await b.good.apply(b,a);throw Object.assign(new Error('x'),{code:'unavailable'})}})()")
+    await log(p, 10, "Work"); await p.evaluate("ledgerCloud.flush()"); check("nothing lost: an answer that is missing counts as not saved", await p.is_visible("#saveBar") and await at(10) == "C", await at(10))
+    await p.evaluate("window.__ledgerFakeBackend.saveLedger=window.__ledgerFakeBackend.good;0"); await log(p, 10, "Family"); await p.evaluate("ledgerCloud.flush()")
+    check("nothing lost: changed again after it, without a question", await at(10) == "G" and "conflicts" not in await held() and not await p.is_visible("#conflictBar"), await at(10))
+    # Two windows of one browser without a connection, both closed. What each had is back, and it says so.
+    w = await window()
+    for page in (p, w): await page.evaluate(OFF)
+    await log(p, 20, "Work"); await log(w, 21, "Sport"); await log(p, 22, "Reading"); check("nothing lost: offline, the account has nothing yet", await at(20, 21, 22) == "---", await at(20, 21, 22))
+    await p.evaluate("for(const k of Object.keys(localStorage))if(k.startsWith('time-ledger-unsent')&&k.endsWith(':state')){const s=JSON.parse(localStorage[k]);s.savedAt-=60000;localStorage[k]=JSON.stringify(s)}")
+    await log(q, 23, "Music"); await q.evaluate("ledgerCloud.flush()"); await w.close(); await open_app(p)
+    check("nothing lost: an earlier visit that was not sent is named", await p.is_visible("#recoveredBar")); await p.evaluate("ledgerCloud.flush()")
+    check("nothing lost: both windows and the other device are in the account", await at(20, 21, 22, 23) == "CDEM", await at(20, 21, 22, 23))
+    check("nothing lost: nothing waits any more", await p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('time-ledger-unsent')).length") == 0)
+    # A clock that is an hour slow does not make the own entry older than the account.
+    await p.evaluate(OFF); await log(p, 30, "Work"); await p.evaluate("for(const k of Object.keys(localStorage))if(/^time-ledger-(unsent|state)/.test(k)&&localStorage[k][0]==='{'){const s=JSON.parse(localStorage[k]);if(s.savedAt){s.savedAt-=3.6e6;localStorage[k]=JSON.stringify(s)}}")
+    await open_app(p); await p.evaluate("ledgerCloud.flush()"); check("nothing lost: a clock that is slow", await at(30) == "C", await at(30))
+    # A browser that cannot keep anything says so at once.
+    await p.evaluate(OFF + ";window.goodSet=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('time-ledger'))throw new Error('full');return goodSet.call(this,k,v)};0"); await log(p, 31, "Work"); await p.evaluate("ledgerCloud.flush()")
+    check("nothing lost: says when this browser cannot keep it", "Leave this page open" in await p.inner_text("#saveText"), await p.inner_text("#saveText"))
+    await p.evaluate("Storage.prototype.setItem=goodSet;" + ON); await p.click("#saveAgain"); await until(p, "document.querySelector('#saveBar').hidden"); check("nothing lost: and sends it when it can", await at(31) == "C", await at(31))
+    # The same half hour and the same kind of day on both: compare, take, undo, and take all others.
+    await q.evaluate("location.reload()"); await q.wait_for_timeout(300); await open_app(q)
+    for page, name, kind in ((p, "Work", "sick"), (q, "Sport", "travel")):
+        await log(page, 40, name); await page.select_option("#dayType", kind)
+    await p.evaluate("ledgerCloud.flush()"); await q.evaluate("ledgerCloud.flush()"); await q.click("#showOther"); await until(q, "window.ledgerCloud&&!document.querySelector('#conflictBar').hidden"); await q.evaluate("document.querySelectorAll('dialog[open]').forEach(d=>d.close())")
+    now = lambda: q.evaluate("([d,k])=>{const s=JSON.parse(localStorage.getItem(k));return [s.slots[d][40],s.dayTypes[d],s.conflicts?.length??0]}", [str(day), "time-ledger-state-v2:" + uid])
+    await q.click("#conflictOpen"); text = await q.inner_text("#conflictList"); check("nothing lost: both answers are there to compare", all(t in text for t in ("Work", "Sport", "Sick", "Travel", "Kind of day")), text)
+    await q.click("#conflictOthers"); check("nothing lost: all others are taken", await now() == ["C", "sick", 0] and "All answered" in await q.inner_text("#conflictLead"), str(await now()))
+    await q.click("#conflictUndo"); check("nothing lost: undo brings the answers and the questions back", await now() == ["D", "travel", 2] and await q.locator("#conflictList li").count() == 2, str(await now()))
+    await q.locator("#conflictList li", has_text="Sport").locator(".btn:not(.primary)").click(); check("nothing lost: one answer at a time", await now() == ["C", "travel", 1], str(await now())); await q.click("#conflictAll"); await q.click("#conflictLater")
+    await q.evaluate("ledgerCloud.flush()"); state = await held(); check("nothing lost: the choice is in the account", state["slots"][str(day)][40] == "C" and state["dayTypes"] == {str(day): "travel"} and "conflicts" not in state, str(state.get("dayTypes")))
+    # 120 made-up stories: two devices log, save, lose the connection or the answer, close and come back. Each entry has its own half hour.
+    lost = await p.evaluate("""async()=>{const {savedByYear}=await import('/by-year.js');let seed=11;const rnd=n=>(seed=(seed*1103515245+12345)%2147483648)%n,o={activities:[...'ABCDEFGH'].map((c,i)=>({code:'1.0'+(i+1)})),slots:{}};let lost=0,entries=0;
+      for(let story=0;story<120;story++){let raw=null;const server=savedByYear({loadLedger:async()=>structuredClone(raw),saveLedger:async(_,d)=>{raw={...raw,...structuredClone(d),years:{...raw?.years,...d.years}}},
+          async changeLedger(_,f){for(;;){const seen=JSON.stringify(raw),d=f(structuredClone(raw));await null;if(rnd(3)===0)await null;if(JSON.stringify(raw)!==seen)continue;if(d)await this.saveLedger(0,d);return}}});
+        const blank=JSON.stringify({slots:{},savedAt:1});await server.saveLedger('u',{state:blank});const want={},free=Array.from({length:48},(_,i)=>i).sort(()=>rnd(3)-1);
+        const device=()=>({common:blank,mine:blank,sent:null}),all=[device(),device()],text=s=>JSON.stringify(s);
+        const save=async(d,answer)=>{let state,sending=d.mine;await server.changeLedger('u',r=>{const theirs=r.state;if(d.sent?.state===theirs)d.common=d.sent.mine;if(theirs===d.common&&mergeLedgers.sameContent(sending,d.common)){state=null;return null}
+            state=theirs===d.common?sending:text({...mergeLedgers.merge(JSON.parse(d.common),JSON.parse(sending),JSON.parse(theirs),o),savedAt:rnd(1e9)});d.sent={state,mine:sending};return {state}});if(answer){d.sent=null;if(state!==null)d.common=sending}};
+        for(let step=0;step<14;step++){const d=all[rnd(2)],what=rnd(5);
+          if(what<3&&free.length){const slot=free.pop(),s=JSON.parse(d.mine),letter='BCDEFGH'[rnd(7)],row=[...(s.slots[9]??'-'.repeat(48))];row[slot]=letter;s.slots[9]=row.join('');s.savedAt=rnd(1e9);d.mine=text(s);want[slot]=letter;entries++}
+          else if(what===3)await save(d,rnd(2));else await Promise.all(all.map(x=>save(x,true)))}
+        await save(all[0],true);await save(all[1],true);const end=JSON.parse((await server.loadLedger('u')).state).slots[9]??'';for(const [slot,letter] of Object.entries(want))if(end[slot]!==letter)lost++}
+      return {lost,entries}}""")
+    check("nothing lost: 120 stories of two devices lose no entry", lost["lost"] == 0 and lost["entries"] > 500, str(lost))
+    check("no page errors (nothing lost)", not errors, "; ".join(errors))
 
 def all_groups():
     """Every group that is written, by name without test_. A new one runs by itself: there is no list to keep."""
